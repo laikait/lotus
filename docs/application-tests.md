@@ -9,6 +9,7 @@ They are off by default (they download the applications, need PHP and a database
 | `LOTUS_APPTEST_CACHE` | a folder for downloads (the WordPress zip, the Laravel project, Composer's cache); setting it turns the tests on |
 | `LOTUS_PHP_CGI`, `LOTUS_PHP` | the `php-cgi` and `php` programs (default: found in PATH). PHP 8.2 or newer for Laravel 12 |
 | `LOTUS_APPTEST_DB` | `host:port` of a MySQL or MariaDB server that accepts user `root` without a password. The WordPress test makes its own database and drops it afterwards. Use a throw-away server, not one that holds data (`mysqld --skip-grant-tables --datadir=<new folder> --port=3399` works) |
+| `LOTUS_PHP_FPM` | the `php-fpm` program, for the PHP-FPM test (default: `php-fpm` in PATH, or the newest `/usr/sbin/php-fpm*`). Not on Windows |
 | `LOTUS_COMPOSER` | the Composer command (Laravel, Symfony, Drupal) |
 | `LOTUS_JOOMLA_SERIES` | the Joomla series to download (default `5`; `6` needs PHP 8.3) |
 | `LOTUS_DRUPAL_VERSION` | the Composer constraint for `drupal/recommended-project` (default `^10`; 11 needs PHP 8.3) |
@@ -23,6 +24,8 @@ go test ./internal/apptest -run . -v -timeout 30m
 
 **Laravel** (`laravel/laravel` from Composer; 12.x at the time of writing): the welcome page, `/up`, `/index.php/up` (PATH_INFO), Laravel's own 404 for an unknown URL, nothing outside `public/` reachable (`.env`, `artisan`, `composer.json`, `vendor/`, the log, `.git`), a static file of `public/`, and a POST that Laravel answers itself (419 or 405).
 
+**Laravel over PHP-FPM** (`TestLaravelOverPHPFPM`, Unix only): the same Laravel checks, but the site's `php_backend` is `fastcgi_pass "unix:..."` to a `php-fpm` that the test starts itself (as the current user, with its own configuration and socket in a temporary folder), not a php-cgi pool that LOTUS starts.
+
 **Symfony** (`symfony/skeleton`, with one small controller added by the test): a route, the request as Symfony sees it (path, base URL, query string), PATH_INFO (`/index.php/...`), Symfony's own 404, a POST, a static file of `public/`, nothing of the project outside `public/` reachable, a PHP file in `uploads/` refused, HEAD.
 
 **Joomla** (newest stable of the series from GitHub, installed with its command line installer into a throw-away database): the front page, `index.php`, a component URL, URLs without `index.php` (search-engine friendly URLs with rewriting on), PATH_INFO, a real 404, signing in to the administrator and a settings page, a static stylesheet with the right type, a PHP file in `images/` refused, `configuration.php` not leaking, `.git` not served.
@@ -35,7 +38,7 @@ All five pass on Windows with XAMPP's PHP 8.2.12 (ZTS) and MariaDB 10.4: WordPre
 
 ## In CI
 
-The `apps` job of `.github/workflows/ci.yml` runs all five on `ubuntu-latest`: it installs `php-cgi`, the PHP extensions, MariaDB and Composer with apt, runs apt's MariaDB with `skip-grant-tables` on loopback port 3306 (the tests log in as root with no password, or a dummy one for Joomla's installer; the runner is thrown away after the job; a copy of `mariadbd` started by hand in a temp folder is blocked by Ubuntu's AppArmor profile), and runs `go test ./internal/apptest`. It runs nightly, on pushes to `main` and by hand, not on pull requests, because it downloads WordPress, Joomla and the Composer projects each time (there is no download cache yet) and a download that fails is not a LOTUS bug. The job was written on 2026-12-01 and has not run yet; the first run may need small fixes.
+The `apps` job of `.github/workflows/ci.yml` runs all five on `ubuntu-latest`: it installs `php-cgi`, the PHP extensions, MariaDB and Composer with apt, runs apt's MariaDB with `skip-grant-tables` on loopback port 3306 (the tests log in as root with no password, or a dummy one for Joomla's installer; the runner is thrown away after the job; a copy of `mariadbd` started by hand in a temp folder is blocked by Ubuntu's AppArmor profile), and runs `go test ./internal/apptest`. It runs nightly, on pushes to `main` and by hand, not on pull requests, because it downloads WordPress, Joomla and the Composer projects each time (there is no download cache yet) and a download that fails is not a LOTUS bug. The job was written on 2026-12-01 and passed in CI the same day, after two fixes (a MariaDB copy started by hand is blocked by AppArmor; Joomla's installer needs a non-empty database password, which only `skip-grant-tables` accepts). The first run took about 1.5 minutes, so a download cache is not needed yet.
 
 ## Results on Linux (2026-12-01)
 
@@ -44,5 +47,7 @@ All five pass on Ubuntu 24.04 (WSL 2) with PHP 8.3.6 (`php-cgi`, NTS), MariaDB 1
 - **Drupal files route (a LOTUS bug).** Drupal makes aggregated CSS/JS and image styles under `sites/default/files/` on the first request for them. The Drupal site template answered 404 for a file that did not exist yet there. The template now falls back to `index.php` for that folder (PHP is still never run from it). The Windows run passed only because the files already existed in the cache; a fresh Drupal install exposes it.
 - **Drush on Linux (a test bug).** `vendor/drush/drush/drush` is a shell script on Linux, so `php` printed it and exited 0 without installing. The test now runs `drush.php` and fails if no `settings.php` appears.
 - **The SQLite path (a test bug).** `--db-url=sqlite://sites/default/files/.ht.sqlite` made Drush read `sites` as a host, so the database was created in `web/default/files/`, and the check that `/sites/default/files/.ht.sqlite` is refused tested a file that did not exist. The URL is now `sqlite://localhost/sites/default/files/.ht.sqlite`. A cache made before this change keeps the old install: delete `drupal-project/web/sites/default/settings.php`, `web/sites/default/files` and `web/default` to install again.
+
+`TestLaravelOverPHPFPM` (PHP-FPM 8.3 on a Unix socket, `fastcgi_pass "unix:..."`) passed on the same machine on 2026-12-01 with no change to LOTUS needed. It has not run in CI yet (`php-fpm` was added to the `apps` job afterwards).
 
 The Linux binaries were cross-compiled on Windows and run in WSL; Go was not installed there, so a stand-in `go` script handed the prebuilt server to the test.

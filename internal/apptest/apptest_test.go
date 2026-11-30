@@ -43,6 +43,9 @@ type harness struct {
 	php    string
 	port   int
 	client *http.Client
+	// fpmSocket, when set, makes the site's php_backend a PHP-FPM server on this Unix socket instead of a
+	// php-cgi pool that LOTUS starts itself.
+	fpmSocket string
 }
 
 func setup(t *testing.T) *harness {
@@ -106,6 +109,10 @@ func (h *harness) start(spec sitefile.Spec) string {
 	dir := t.TempDir()
 	h.port = freePort(t)
 	conf := filepath.Join(dir, "main.conf")
+	backend := fmt.Sprintf("command %q\n        processes 4\n        max_requests 500\n        timeout 120s", filepath.ToSlash(h.phpCGI))
+	if h.fpmSocket != "" {
+		backend = fmt.Sprintf("fastcgi_pass %q", "unix:"+h.fpmSocket)
+	}
 	text := fmt.Sprintf(`lotus_config_version 1
 
 server {
@@ -114,15 +121,12 @@ server {
     }
 
     php_backend "app" {
-        command %q
-        processes 4
-        max_requests 500
-        timeout 120s
+        %s
     }
 
     include "sites.d/*.conf"
 }
-`, h.port, filepath.ToSlash(h.phpCGI))
+`, h.port, backend)
 	if err := os.WriteFile(conf, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -416,8 +420,10 @@ func atoi(s string) int {
 
 // ---- Laravel ----
 
-func TestLaravel(t *testing.T) {
-	h := setup(t)
+func TestLaravel(t *testing.T) { testLaravel(t, setup(t)) }
+
+// testLaravel runs the Laravel checks with whatever PHP backend the harness is set up for (a php-cgi pool, or PHP-FPM).
+func testLaravel(t *testing.T, h *harness) {
 	composer := os.Getenv("LOTUS_COMPOSER")
 	if composer == "" {
 		p, err := exec.LookPath("composer")

@@ -80,7 +80,7 @@ jobs:
       - name: Install PHP (CGI and the extensions the applications need) and MariaDB
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends php-cgi php-cli php-mysql php-sqlite3 php-gd php-curl php-mbstring php-xml php-zip php-intl mariadb-server composer unzip
+          sudo apt-get install -y --no-install-recommends php-cgi php-fpm php-cli php-mysql php-sqlite3 php-gd php-curl php-mbstring php-xml php-zip php-intl mariadb-server composer unzip
           php -v
           composer --version
       - name: Run MariaDB without privilege checks, on loopback only (this runner is thrown away after the job)
