@@ -35,6 +35,29 @@
     toast.timer = setTimeout(function () { t.hidden = true; }, 6000);
   }
 
+  // ask shows a confirmation panel inside the page (a modal <dialog>, not the browser's own
+  // window.confirm) and resolves true when the person presses the action button. Escape, Cancel and
+  // a click outside the panel resolve false. Cancel has the focus first, so Enter does not delete.
+  function ask(message, okLabel, danger) {
+    return new Promise(function (resolve) {
+      var d = el("dialog", null, "confirm");
+      d.setAttribute("aria-label", "Please confirm");
+      var buttons = el("div", null, "confirm-buttons");
+      var no = el("button", "Cancel", "btn btn-quiet");
+      var yes = el("button", okLabel || "OK", danger === false ? "btn" : "btn btn-danger");
+      no.type = "button"; yes.type = "button";
+      no.addEventListener("click", function () { d.close("no"); });
+      yes.addEventListener("click", function () { d.close("yes"); });
+      d.addEventListener("click", function (ev) { if (ev.target === d) d.close("no"); });
+      d.addEventListener("close", function () { var ok = d.returnValue === "yes"; d.remove(); resolve(ok); });
+      buttons.appendChild(no); buttons.appendChild(yes);
+      d.appendChild(el("p", message)); d.appendChild(buttons);
+      document.body.appendChild(d);
+      d.showModal();
+      no.focus();
+    });
+  }
+
   function signedOut() {
     csrf = ""; role = "";
     $("login").hidden = false;
@@ -135,11 +158,13 @@
     var b = el("button", "Renew", "btn btn-quiet");
     b.type = "button"; b.title = "Renew the certificate of " + c.name; b.setAttribute("aria-label", "Renew the certificate of " + c.name);
     b.addEventListener("click", function () {
-      if (!window.confirm("Ask the certificate authority for a new certificate for " + c.name + " now? It can take up to a minute.")) return;
-      b.disabled = true; b.textContent = "Renewing...";
-      api("POST", "/v1/certs/renew", { domain: c.name })
-        .then(function () { toast("Certificate for " + c.name + " renewed."); return loadDashboard(); })
-        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); b.disabled = false; b.textContent = "Renew"; });
+      ask("Ask the certificate authority for a new certificate for " + c.name + " now? It can take up to a minute.", "Renew", false).then(function (yes) {
+        if (!yes) return;
+        b.disabled = true; b.textContent = "Renewing...";
+        api("POST", "/v1/certs/renew", { domain: c.name })
+          .then(function () { toast("Certificate for " + c.name + " renewed."); return loadDashboard(); })
+          .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); b.disabled = false; b.textContent = "Renew"; });
+      });
     });
     return b;
   }
@@ -384,10 +409,12 @@
   });
 
   function removeSite(name) {
-    if (!window.confirm("Delete the site " + name + "? Its web directory is not touched.")) return;
-    api("DELETE", "/v1/site-files/" + encodeURIComponent(name))
-      .then(function () { toast("Site " + name + " deleted."); return loadSites(); })
-      .catch(failed);
+    ask("Delete the site " + name + "? Its web directory is not touched.", "Delete").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/site-files/" + encodeURIComponent(name))
+        .then(function () { toast("Site " + name + " deleted."); return loadSites(); })
+        .catch(failed);
+    });
   }
 
   // ---- live traffic ----
@@ -513,16 +540,19 @@
     ev.preventDefault();
     var what = $("p-what").value, body = { zone: $("p-zone").value, host: $("p-host").value.trim() };
     if (what === "all") body.all = true; else body[what] = $("p-path").value.trim();
-    if (what === "all" && !window.confirm("Remove everything stored in the zone " + body.zone + "?")) return;
     var btn = $("purge-go"), box = $("purge-errors");
-    btn.disabled = true; box.hidden = true;
-    api("POST", "/v1/cache/purge", body)
-      .then(function (r) { toast(r.purged + " stored response(s) removed."); return loadCache(); })
-      .catch(function (e) {
-        if (e.status === 401) { signedOut(); return; }
-        box.textContent = e.message; box.hidden = false;
-      })
-      .then(function () { btn.disabled = false; });
+    function purge() {
+      btn.disabled = true; box.hidden = true;
+      api("POST", "/v1/cache/purge", body)
+        .then(function (r) { toast(r.purged + " stored response(s) removed."); return loadCache(); })
+        .catch(function (e) {
+          if (e.status === 401) { signedOut(); return; }
+          box.textContent = e.message; box.hidden = false;
+        })
+        .then(function () { btn.disabled = false; });
+    }
+    if (what === "all") ask("Remove everything stored in the zone " + body.zone + "?", "Remove all").then(function (yes) { if (yes) purge(); });
+    else purge();
   });
 
   // ---- php ----
@@ -572,8 +602,10 @@
           var rm = el("button", "Remove", "btn btn-danger");
           rm.type = "button"; rm.setAttribute("aria-label", "Remove PHP " + v.version);
           rm.addEventListener("click", function () {
-            if (!window.confirm(pkg ? "Stop using PHP " + v.version + "? The system's package stays installed." : "Remove PHP " + v.version + "? Its folder is deleted.")) return;
-            act_(rm, api("DELETE", "/v1/php-versions/" + encodeURIComponent(v.version)), "PHP " + v.version + " removed.", loadPHPVersions);
+            ask(pkg ? "Stop using PHP " + v.version + "? The system's package stays installed." : "Remove PHP " + v.version + "? Its folder is deleted.", pkg ? "Stop using" : "Remove").then(function (yes) {
+              if (!yes) return;
+              act_(rm, api("DELETE", "/v1/php-versions/" + encodeURIComponent(v.version)), "PHP " + v.version + " removed.", loadPHPVersions);
+            });
           });
           var first = (v.pools || [])[0];
           if (first && (v.pools || []).indexOf(defPool) < 0) {
@@ -881,10 +913,12 @@
   });
 
   function deletePool(name) {
-    if (!window.confirm("Delete the pool " + name + "? Sites that use it must be changed first.")) return;
-    api("DELETE", "/v1/php-pools/" + encodeURIComponent(name))
-      .then(function () { toast("Pool " + name + " deleted."); return loadPHP(); })
-      .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    ask("Delete the pool " + name + "? Sites that use it must be changed first.", "Delete").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/php-pools/" + encodeURIComponent(name))
+        .then(function () { toast("Pool " + name + " deleted."); return loadPHP(); })
+        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
   }
 
   // ---- logs ----
@@ -942,6 +976,7 @@
 
   function openConfigFile() {
     var name = $("c-file").value;
+    $("c-file").dataset.open = name; // remembered so a cancelled switch can go back to it
     $("c-result").hidden = true;
     var f = cfgFiles.filter(function (x) { return x.name === name; })[0];
     $("c-managed").hidden = !(f && f.managed);
@@ -976,11 +1011,14 @@
   }
 
   function loadVersion(name, v) {
-    if ($("c-text").value !== cfgOriginal && !window.confirm("Replace your unsaved changes in the editor with this version?")) return;
-    api("GET", "/v1/config/version?name=" + encodeURIComponent(name) + "&id=" + encodeURIComponent(v.id)).then(function (d) {
-      $("c-text").value = d.content;
-      showCfgResult(true, {}, "Version of " + new Date(v.time).toLocaleString() + " is in the editor. Press Check, then Save and reload, to use it.");
-    }).catch(failed);
+    var go = function () {
+      api("GET", "/v1/config/version?name=" + encodeURIComponent(name) + "&id=" + encodeURIComponent(v.id)).then(function (d) {
+        $("c-text").value = d.content;
+        showCfgResult(true, {}, "Version of " + new Date(v.time).toLocaleString() + " is in the editor. Press Check, then Save and reload, to use it.");
+      }).catch(failed);
+    };
+    if ($("c-text").value !== cfgOriginal) ask("Replace your unsaved changes in the editor with this version?", "Replace").then(function (yes) { if (yes) go(); });
+    else go();
   }
 
   function showCfgResult(ok, e, okText) {
@@ -1002,8 +1040,12 @@
   function cfgBody() { return { name: $("c-file").value, content: $("c-text").value }; }
 
   $("c-file").addEventListener("change", function () {
-    if ($("c-text").value !== cfgOriginal && !window.confirm("Discard your changes to this file?")) { return; }
-    openConfigFile();
+    var picker = $("c-file");
+    if ($("c-text").value === cfgOriginal) { openConfigFile(); return; }
+    ask("Discard your changes to this file?", "Discard").then(function (yes) {
+      if (yes) openConfigFile();
+      else if (picker.dataset.open !== undefined) picker.value = picker.dataset.open; // stay on the file being edited
+    });
   });
 
   $("c-revert").addEventListener("click", function () { $("c-text").value = cfgOriginal; $("c-result").hidden = true; });
@@ -1117,10 +1159,12 @@
   });
 
   function deleteUser(name) {
-    if (!window.confirm("Delete the account " + name + "? It is signed out at once.")) return;
-    api("DELETE", "/v1/users/" + encodeURIComponent(name))
-      .then(function () { toast("Account " + name + " deleted."); return loadUsers(); })
-      .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    ask("Delete the account " + name + "? It is signed out at once.", "Delete").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/users/" + encodeURIComponent(name))
+        .then(function () { toast("Account " + name + " deleted."); return loadUsers(); })
+        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
   }
 
   // ---- server ----
@@ -1170,11 +1214,13 @@
   });
 
   $("https-remove").addEventListener("click", function () {
-    if (!window.confirm("Remove the HTTPS setup made here? The listeners go away after the next restart.")) return;
-    api("DELETE", "/v1/https").then(function (r) {
-      showHTTPSAfter(r.restart_required ? "Removed. Restart the LOTUS service to close the listeners." : "Removed.");
-      return loadServer();
-    }).catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    ask("Remove the HTTPS setup made here? The listeners go away after the next restart.", "Remove").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/https").then(function (r) {
+        showHTTPSAfter(r.restart_required ? "Removed. Restart the LOTUS service to close the listeners." : "Removed.");
+        return loadServer();
+      }).catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
   });
 
   function showHTTPSAfter(text) { var n = $("https-after"); n.textContent = text; n.hidden = false; }
