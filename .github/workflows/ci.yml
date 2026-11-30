@@ -83,13 +83,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends php-cgi php-cli php-mysql php-sqlite3 php-gd php-curl php-mbstring php-xml php-zip php-intl mariadb-server composer unzip
           php -v
           composer --version
-      - name: Let MariaDB's root user in without a password over TCP (this runner is thrown away after the job)
-        # The server is apt's own service: a copy started by hand in a temp folder is blocked by its AppArmor profile.
+      - name: Run MariaDB without privilege checks, on loopback only (this runner is thrown away after the job)
+        # The tests log in as root with no password (WordPress) or a dummy one (Joomla's installer insists on one),
+        # which is what --skip-grant-tables allows. The server is apt's own service: a copy started by hand in a
+        # temp folder is blocked by its AppArmor profile.
         run: |
-          sudo systemctl start mariadb
+          printf '[mysqld]\nskip-grant-tables\nbind-address=127.0.0.1\nport=3306\n' | sudo tee /etc/mysql/mariadb.conf.d/99-apptest.cnf
+          sudo systemctl restart mariadb
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3306) 2>/dev/null && break; sleep 1; done
-          sudo mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD(''); FLUSH PRIVILEGES;"
-          mariadb --protocol=tcp -h 127.0.0.1 -P 3306 -u root -e "select version()"
+          mariadb --protocol=tcp -h 127.0.0.1 -P 3306 -u root -ppw -e "select version()"
       - name: WordPress, Laravel, Symfony, Joomla and Drupal
         run: go test -count=1 -timeout 40m -v ./internal/apptest
 
