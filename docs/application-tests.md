@@ -33,6 +33,10 @@ go test ./internal/apptest -run . -v -timeout 30m
 
 All five pass on Windows with XAMPP's PHP 8.2.12 (ZTS) and MariaDB 10.4: WordPress, Laravel, Symfony (7.x skeleton), Joomla (5.x) and Drupal (10.x). The newest Joomla 6 and Drupal 11 need PHP 8.3 and were not run. Nothing was run with PHP-FPM or in CI.
 
+## In CI
+
+The `apps` job of `.github/workflows/ci.yml` runs all five on `ubuntu-latest`: it installs `php-cgi`, the PHP extensions, MariaDB and Composer with apt, starts a throw-away MariaDB on port 3399 (no passwords, for these tests only), and runs `go test ./internal/apptest`. It runs nightly, on pushes to `main` and by hand, not on pull requests, because it downloads WordPress, Joomla and the Composer projects each time (there is no download cache yet) and a download that fails is not a LOTUS bug. The job was written on 2026-12-01 and has not run yet; the first run may need small fixes.
+
 ## Results on Linux (2026-12-01)
 
 All five pass on Ubuntu 24.04 (WSL 2) with PHP 8.3.6 (`php-cgi`, NTS), MariaDB 10.11 and Composer 2.7, run as a non-root user. WordPress, Laravel, Symfony and Joomla passed at once. The Linux run found three things, now fixed:

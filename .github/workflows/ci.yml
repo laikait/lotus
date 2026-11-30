@@ -62,6 +62,39 @@ jobs:
       - name: Certificates over HTTP-01 and TLS-ALPN-01, with the race detector
         run: go test -race -count=1 -run AutomaticCertificates -v ./internal/server
 
+  apps:
+    # Real applications behind the real binary (docs/application-tests.md). They download WordPress, Joomla and
+    # Composer projects, so this runs nightly, on main and by hand, not on every pull request.
+    name: Application tests (Linux, PHP)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LOTUS_APPTEST_CACHE: ${{ github.workspace }}/.apptest-cache
+      LOTUS_APPTEST_DB: 127.0.0.1:3399
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: stable
+      - name: Install PHP (CGI and the extensions the applications need) and MariaDB
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends php-cgi php-cli php-mysql php-sqlite3 php-gd php-curl php-mbstring php-xml php-zip php-intl mariadb-server composer unzip
+          php -v
+          composer --version
+      - name: Start a throw-away MariaDB on port 3399 (no passwords; for these tests only)
+        run: |
+          DB="$RUNNER_TEMP/apptest-db"
+          mariadb-install-db --no-defaults --datadir="$DB" --auth-root-authentication-method=normal > /dev/null
+          nohup mariadbd --no-defaults --datadir="$DB" --port=3399 --bind-address=127.0.0.1 --skip-grant-tables \
+            --socket="$RUNNER_TEMP/apptest-db.sock" --pid-file="$RUNNER_TEMP/apptest-db.pid" > "$RUNNER_TEMP/apptest-db.log" 2>&1 &
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3399) 2>/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/apptest-db.log"
+          exit 1
+      - name: WordPress, Laravel, Symfony, Joomla and Drupal
+        run: go test -count=1 -timeout 40m -v ./internal/apptest
+
   freebsd:
     name: Test (FreeBSD)
     runs-on: ubuntu-latest
