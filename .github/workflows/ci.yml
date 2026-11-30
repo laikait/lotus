@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 45
     env:
       LOTUS_APPTEST_CACHE: ${{ github.workspace }}/.apptest-cache
-      LOTUS_APPTEST_DB: 127.0.0.1:3399
+      LOTUS_APPTEST_DB: 127.0.0.1:3306
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -83,15 +83,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends php-cgi php-cli php-mysql php-sqlite3 php-gd php-curl php-mbstring php-xml php-zip php-intl mariadb-server composer unzip
           php -v
           composer --version
-      - name: Start a throw-away MariaDB on port 3399 (no passwords; for these tests only)
+      - name: Let MariaDB's root user in without a password over TCP (this runner is thrown away after the job)
+        # The server is apt's own service: a copy started by hand in a temp folder is blocked by its AppArmor profile.
         run: |
-          DB="$RUNNER_TEMP/apptest-db"
-          mariadb-install-db --no-defaults --datadir="$DB" --auth-root-authentication-method=normal > /dev/null
-          nohup mariadbd --no-defaults --datadir="$DB" --port=3399 --bind-address=127.0.0.1 --skip-grant-tables \
-            --socket="$RUNNER_TEMP/apptest-db.sock" --pid-file="$RUNNER_TEMP/apptest-db.pid" > "$RUNNER_TEMP/apptest-db.log" 2>&1 &
-          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3399) 2>/dev/null && exit 0; sleep 1; done
-          cat "$RUNNER_TEMP/apptest-db.log"
-          exit 1
+          sudo systemctl start mariadb
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3306) 2>/dev/null && break; sleep 1; done
+          sudo mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD(''); FLUSH PRIVILEGES;"
+          mariadb --protocol=tcp -h 127.0.0.1 -P 3306 -u root -e "select version()"
       - name: WordPress, Laravel, Symfony, Joomla and Drupal
         run: go test -count=1 -timeout 40m -v ./internal/apptest
 

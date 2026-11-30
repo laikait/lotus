@@ -35,7 +35,7 @@ All five pass on Windows with XAMPP's PHP 8.2.12 (ZTS) and MariaDB 10.4: WordPre
 
 ## In CI
 
-The `apps` job of `.github/workflows/ci.yml` runs all five on `ubuntu-latest`: it installs `php-cgi`, the PHP extensions, MariaDB and Composer with apt, starts a throw-away MariaDB on port 3399 (no passwords, for these tests only), and runs `go test ./internal/apptest`. It runs nightly, on pushes to `main` and by hand, not on pull requests, because it downloads WordPress, Joomla and the Composer projects each time (there is no download cache yet) and a download that fails is not a LOTUS bug. The job was written on 2026-12-01 and has not run yet; the first run may need small fixes.
+The `apps` job of `.github/workflows/ci.yml` runs all five on `ubuntu-latest`: it installs `php-cgi`, the PHP extensions, MariaDB and Composer with apt, lets MariaDB's root user in without a password over TCP (port 3306; the runner is thrown away after the job; a copy of `mariadbd` started by hand in a temp folder is blocked by Ubuntu's AppArmor profile), and runs `go test ./internal/apptest`. It runs nightly, on pushes to `main` and by hand, not on pull requests, because it downloads WordPress, Joomla and the Composer projects each time (there is no download cache yet) and a download that fails is not a LOTUS bug. The job was written on 2026-12-01 and has not run yet; the first run may need small fixes.
 
 ## Results on Linux (2026-12-01)
 
