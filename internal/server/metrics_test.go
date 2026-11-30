@@ -367,12 +367,24 @@ func TestMetricsReloadCountersAndGeneration(t *testing.T) {
 func TestMetricsUpstreamBackends(t *testing.T) {
 	be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
 	defer be.Close()
-	dead := func() string {
-		l, _ := net.Listen("tcp", "127.0.0.1:0")
-		a := l.Addr().String()
-		l.Close()
-		return "http://" + a
+	// A backend that always fails: it holds its port (a closed port can be handed to the server
+	// started below, which then answers instead of failing) and drops every connection at once.
+	// The requests are GETs, so each drop counts as a failure and is retried on the good backend.
+	dl, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dl.Close()
+	go func() {
+		for {
+			c, err := dl.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
 	}()
+	dead := "http://" + dl.Addr().String()
 	u := upstreamOf("app", be.URL, dead)
 	u.Retries = 1
 	cfg := routedConfig(t, nil, []model.Route{proxyRoute("/", model.Actions{Proxy: "app"})})
