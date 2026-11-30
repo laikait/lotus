@@ -58,8 +58,23 @@
     });
   }
 
+  // The restart notice: what the files ask for that only a restart of the service applies. It comes from the status,
+  // so it stays until the service has restarted, whichever page is open and whoever is signed in.
+  function showRestartBanner(items) {
+    var ul = $("restart-items");
+    ul.replaceChildren();
+    (items || []).forEach(function (i) { ul.appendChild(el("li", i)); });
+    $("restart-banner").hidden = !(items && items.length);
+  }
+
+  function refreshBanner() {
+    if (!csrf) return Promise.resolve();
+    return api("GET", "/v1/status").then(function (s) { showRestartBanner(s.restart_required); }).catch(function () {});
+  }
+
   function signedOut() {
     csrf = ""; role = "";
+    showRestartBanner([]);
     $("login").hidden = false;
     ["nav", "logout", "who"].forEach(function (id) { $(id).hidden = true; });
     document.querySelectorAll("[data-page]").forEach(function (p) { p.hidden = true; });
@@ -70,14 +85,15 @@
   function showView(name) {
     var parts = String(name).split("/"), arg = parts[1] || "";
     name = parts[0];
-    view = ["sites", "cache", "php", "phpsettings", "server", "logs", "config", "traffic", "users"].indexOf(name) >= 0 ? name : "dashboard";
-    if ((view === "logs" || view === "config" || view === "users") && role !== "admin") view = "dashboard"; // the raw files and logs are for admins
+    view = ["sites", "listeners", "cache", "php", "phpsettings", "server", "logs", "config", "traffic", "users", "settings"].indexOf(name) >= 0 ? name : "dashboard";
+    if ((view === "logs" || view === "config" || view === "users" || view === "settings") && role !== "admin") view = "dashboard"; // the raw files, logs and settings are for admins
+    refreshBanner();
     document.querySelectorAll("[data-page]").forEach(function (p) { p.hidden = p.getAttribute("data-page") !== view; });
     document.querySelectorAll("#nav a").forEach(function (a) {
       var mine = a.getAttribute("data-view") === view || (view === "phpsettings" && a.getAttribute("data-view") === "php");
       if (mine) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
-    var loaders = { traffic: loadTraffic, sites: loadSites, cache: loadCache, php: loadPHP, server: loadServer, logs: loadLogs, config: loadConfig, users: loadUsers, phpsettings: loadPhpSettings };
+    var loaders = { traffic: loadTraffic, sites: loadSites, listeners: loadListeners, settings: loadSettings, cache: loadCache, php: loadPHP, server: loadServer, logs: loadLogs, config: loadConfig, users: loadUsers, phpsettings: loadPhpSettings };
     return (loaders[view] || loadDashboard)(arg);
   }
 
@@ -921,6 +937,318 @@
     });
   }
 
+  // ---- listeners ----
+
+  var listenerEditing = null; // the name of the listener being changed, or null when adding
+
+  // splitAddress turns "127.0.0.1:80" or "[::]:443" into {host, port}.
+  function splitAddress(a) {
+    var i = String(a).lastIndexOf(":");
+    return i < 0 ? { host: a, port: "" } : { host: a.slice(0, i), port: a.slice(i + 1) };
+  }
+
+  function loadListeners() {
+    return Promise.all([api("GET", "/v1/listeners"), api("GET", "/v1/sites")]).then(function (r) {
+      var data = r[0], sites = r[1] || [], canEdit = role === "admin" && data.editable;
+      $("lis-add").hidden = !canEdit;
+      if (!canEdit) closeListenerForm();
+      var rows = (data.listeners || []).map(function (l) {
+        var on = sites.filter(function (s) { return (s.listeners || []).indexOf(l.name) >= 0; }).map(function (s) { return s.name; });
+        var act = el("div", null, "row-actions");
+        if (l.source === "managed" && canEdit) {
+          var edit = el("button", "Edit", "btn btn-quiet");
+          edit.type = "button"; edit.setAttribute("aria-label", "Edit the listener " + l.name);
+          edit.addEventListener("click", function () { openListenerForm(l); });
+          var del = el("button", "Delete", "btn btn-danger");
+          del.type = "button"; del.setAttribute("aria-label", "Delete the listener " + l.name);
+          del.addEventListener("click", function () { deleteListener(l.name); });
+          act.appendChild(edit); act.appendChild(del);
+        } else if (l.source === "https") {
+          var a1 = el("a", "Server page"); a1.href = "#server"; act.appendChild(a1);
+        } else if (l.source === "config" && role === "admin") {
+          act.appendChild(el("span", "In a configuration file on the server", "muted"));
+        }
+        var made = { managed: "Here", https: "HTTPS setup", config: "A configuration file" }[l.source] || l.source;
+        return [l.name, l.address, l.https ? "yes" : "no", l.http3 ? "yes" : "no", on.length ? on.join(", ") : "-", made, act];
+      });
+      fillRows("lis-rows", rows, 7, "No listeners.");
+    }).catch(failed);
+  }
+
+  function updateListenerForm() {
+    $("li-custom-wrap").hidden = $("li-host").value !== "custom";
+    var secure = $("li-https").checked;
+    $("li-http3-wrap").hidden = !secure;
+    if (!secure) $("li-http3").checked = false;
+  }
+
+  function openListenerForm(l) {
+    listenerEditing = l ? l.name : null;
+    $("lis-form-title").textContent = l ? "Edit " + l.name : "Add a listener";
+    $("li-name").value = l ? l.name : ""; $("li-name").readOnly = !!l;
+    var a = l ? splitAddress(l.address) : { host: "127.0.0.1", port: "80" };
+    var known = ["127.0.0.1", "0.0.0.0", "[::]"];
+    $("li-host").value = known.indexOf(a.host) >= 0 ? a.host : "custom";
+    $("li-custom").value = known.indexOf(a.host) >= 0 ? "" : a.host;
+    $("li-port").value = a.port || "80";
+    $("li-https").checked = !!(l && l.https);
+    $("li-http3").checked = !!(l && l.http3);
+    updateListenerForm();
+    $("lis-errors").hidden = true;
+    $("lis-form").hidden = false;
+    (l ? $("li-port") : $("li-name")).focus();
+  }
+
+  function closeListenerForm() { $("lis-form").hidden = true; listenerEditing = null; }
+
+  $("lis-add").addEventListener("click", function () { openListenerForm(null); });
+  $("lis-cancel").addEventListener("click", closeListenerForm);
+  $("li-host").addEventListener("change", updateListenerForm);
+  $("li-https").addEventListener("change", function () {
+    // Plain HTTP on 80 and HTTPS on 443 are what people mean: follow the toggle while the port is still the usual one.
+    if ($("li-https").checked && $("li-port").value === "80") $("li-port").value = "443";
+    else if (!$("li-https").checked && $("li-port").value === "443") $("li-port").value = "80";
+    updateListenerForm();
+  });
+
+  $("lis-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var host = $("li-host").value === "custom" ? $("li-custom").value.trim() : $("li-host").value;
+    if (host.indexOf(":") >= 0 && host.charAt(0) !== "[") host = "[" + host + "]"; // an IPv6 address needs brackets
+    var name = listenerEditing || $("li-name").value.trim();
+    var body = { address: host + ":" + $("li-port").value, https: $("li-https").checked, http3: $("li-http3").checked };
+    var btn = $("lis-save");
+    btn.disabled = true; $("lis-errors").hidden = true;
+    api("PUT", "/v1/listeners/" + encodeURIComponent(name), body).then(function () {
+      toast(listenerEditing ? "Listener changed and applied." : "Listener added and applied.");
+      closeListenerForm();
+      return loadListeners();
+    }).catch(function (e) {
+      if (e.status === 401) { signedOut(); return; }
+      var box = $("lis-errors"); box.replaceChildren();
+      box.appendChild(el("div", e.message));
+      var list = e.data && e.data.diagnostics;
+      if (Array.isArray(list)) list.slice(0, 6).forEach(function (d) { box.appendChild(el("div", (d.where ? d.where + ": " : "") + d.message)); });
+      box.hidden = false;
+    }).then(function () { btn.disabled = false; });
+  });
+
+  function deleteListener(name) {
+    ask("Delete the listener " + name + "? It stops accepting new connections at once; requests that are running finish first. Sites that use only this listener must be changed first.", "Delete").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/listeners/" + encodeURIComponent(name))
+        .then(function () { toast("Listener " + name + " deleted."); return loadListeners(); })
+        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
+  }
+
+  // ---- settings ----
+
+  // The groups of the Settings page. The keys of fields are the names the API uses. A "toggle" group is off until it is
+  // written (compression, metrics); a "noReset" group can't be removed (the admin).
+  var SETTING_DEFS = [
+    { id: "limits", title: "Limits and timeouts", restart: true,
+      desc: "How many connections the server accepts and how long it waits for clients. Too high a limit lets one client use up the server; too low a timeout cuts off slow uploads.",
+      fields: [
+        { k: "max_connections", label: "Most connections at once", type: "number", min: 1 },
+        { k: "max_connections_per_ip", label: "Most connections from one address", type: "number", min: 1, hint: "Empty: no limit. Many users behind one address share it." },
+        { k: "max_request_body", label: "Largest request body", hint: "A size such as 10mib. A site or route can set its own." },
+        { k: "max_header_bytes", label: "Largest request headers", hint: "A size such as 64kib." },
+        { k: "header_timeout", label: "Time to send the headers", hint: "A time such as 15s." },
+        { k: "read_timeout", label: "Time to send the whole request", hint: "Such as 60s or 2m." },
+        { k: "write_timeout", label: "Time to send the response", hint: "Such as 60s." },
+        { k: "idle_timeout", label: "Time an idle connection is kept", hint: "Such as 120s." }
+      ] },
+    { id: "runtime", title: "Runtime",
+      desc: "Limits for the server process itself. They apply at once.",
+      fields: [
+        { k: "max_procs", label: "Most CPUs used", type: "number", min: 1, hint: "Empty: all of them." },
+        { k: "memory_limit", label: "Memory limit", hint: "A size such as 512mib. Keep it below the machine's memory. Empty: none." }
+      ] },
+    { id: "proxies", title: "Trusted proxies",
+      desc: "Networks of load balancers or proxies in front of LOTUS whose forwarded client address is believed. Listing a network that clients can reach lets them fake their address.",
+      fields: [{ k: "networks", label: "Networks", type: "list", hint: "One or more, separated by commas: 10.0.0.0/8, 192.168.1.5." }] },
+    { id: "tls", title: "TLS", restart: true,
+      desc: "The lowest TLS version the server accepts.",
+      fields: [{ k: "min_version", label: "Lowest TLS version", type: "select", options: [["", "Default (1.2)"], ["1.2", "1.2"], ["1.3", "1.3 (blocks older clients)"]] }] },
+    { id: "compression", title: "Compression", toggle: "Compress responses",
+      desc: "Compresses text responses (Brotli, Zstandard, gzip) for clients that accept it. Applies at once.",
+      fields: [
+        { k: "algorithms", label: "Codings, most preferred first", type: "list", hint: "br, zstd, gzip." },
+        { k: "types", label: "Media types", type: "list", hint: "Such as text/*, application/json. Empty: the usual text types." },
+        { k: "min_size", label: "Smallest body compressed", hint: "A size such as 1kib." },
+        { k: "level", label: "Level", type: "select", options: [["", "Default"], ["default", "default"], ["fast", "fast (least CPU)"], ["best", "best (most CPU)"]] },
+        { k: "precompressed", label: "Use .br / .zst / .gz files made beforehand", type: "check" }
+      ] },
+    { id: "admin", title: "Web admin", restart: true, noReset: true,
+      desc: "This page's own settings. Changing the address cuts off the page you are using: after the restart, open the new address. Off this computer the admin needs a certificate (HTTPS) and should have an allowed-networks list.",
+      fields: [
+        { k: "address", label: "Address", hint: "host:port, such as 127.0.0.1:7080 (this computer only)." },
+        { k: "session_ttl", label: "How long a sign-in lasts", hint: "Such as 8h." },
+        { k: "allow", label: "Networks that may connect", type: "list", hint: "Empty: any that can reach the address." },
+        { k: "certificate", label: "Certificate file (PEM)", hint: "A full path such as C:/lotus/admin.pem. With the key, it makes the admin HTTPS." },
+        { k: "certificate_key", label: "Certificate key file (PEM)", hint: "A full path." }
+      ] },
+    { id: "metrics", title: "Metrics", restart: true, toggle: "Serve metrics (Prometheus)",
+      desc: "A separate listener with request, latency and connection figures for a monitoring system. Off this computer it needs a token or an allowed-networks list.",
+      fields: [
+        { k: "address", label: "Address", hint: "host:port, such as 127.0.0.1:9100." },
+        { k: "path", label: "URL path", hint: "Such as /metrics." },
+        { k: "bearer_token", label: "Token", type: "secret", hint: "8 to 200 letters, digits and . _ ~ + / = -. Write-only: it is never shown again." },
+        { k: "allow", label: "Networks that may read it", type: "list", hint: "Empty: any that can reach the address." }
+      ] }
+  ];
+
+  var SETTING_KEY = { limits: "limits", runtime: "runtime", proxies: "trusted_proxies", tls: "tls_min_version", compression: "compression", admin: "admin", metrics: "metrics" };
+
+  // groupValues reads one group out of a set of settings (managed, effective or defaults).
+  function groupValues(set, g) {
+    var v = (set || {})[SETTING_KEY[g]];
+    if (g === "proxies") return { networks: v || [] };
+    if (g === "tls") return { min_version: v || "" };
+    return v || {};
+  }
+
+  function splitItems(s) {
+    return String(s).split(/[\s,]+/).filter(function (x) { return x; });
+  }
+
+  function loadSettings() {
+    return api("GET", "/v1/settings").then(function (data) {
+      var box = $("set-cards");
+      box.replaceChildren();
+      if (!data.valid) box.appendChild(el("p", "The configuration files do not load, so the settings can't be shown. Fix the files on the server first.", "error"));
+      if (!data.editable) box.appendChild(el("p", "The server settings file was changed by hand, so it can't be changed here.", "notice"));
+      SETTING_DEFS.forEach(function (def) { box.appendChild(settingCard(def, data)); });
+    }).catch(failed);
+  }
+
+  function settingCard(def, data) {
+    var src = data.sources[def.id] || "default";
+    var editable = data.editable && data.valid && src !== "config";
+    var values = groupValues(src === "managed" ? data.managed : src === "config" ? data.effective : null, def.id);
+    var defaults = groupValues(data.defaults, def.id);
+    var inputs = {};
+
+    var card = el("form", null, "card form setcard");
+    card.setAttribute("autocomplete", "off");
+    var h = el("h2", def.title);
+    h.appendChild(el("span", { managed: "set here", config: "in a configuration file", "default": "defaults" }[src], "badge"));
+    if (def.restart) h.appendChild(el("span", "needs a restart", "badge warn"));
+    card.appendChild(h);
+    card.appendChild(el("p", def.desc, "desc"));
+    if (src === "config") card.appendChild(el("p", "These settings are written in a configuration file on the server. The values in effect are shown; change them in that file.", "hint"));
+
+    var toggle = null;
+    if (def.toggle) {
+      var tl = el("label", null, "check");
+      toggle = el("input"); toggle.type = "checkbox"; toggle.checked = src !== "default"; toggle.disabled = !editable;
+      tl.appendChild(toggle); tl.appendChild(document.createTextNode(" " + def.toggle));
+      card.appendChild(tl);
+    }
+
+    var grid = el("div", null, "grid2");
+    def.fields.forEach(function (f) {
+      var wrap = el("div", null, "field");
+      var lab = el("label", f.label);
+      var input;
+      if (f.type === "select") {
+        input = el("select");
+        f.options.forEach(function (o) { var op = el("option", o[1]); op.value = o[0]; input.appendChild(op); });
+        input.value = values[f.k] || "";
+      } else if (f.type === "check") {
+        input = el("input"); input.type = "checkbox"; input.checked = !!values[f.k];
+        wrap = el("label", null, "check"); // a box and its text on one line
+        wrap.appendChild(input); wrap.appendChild(document.createTextNode(" " + f.label));
+      } else {
+        input = el("input");
+        input.type = f.type === "number" ? "number" : f.type === "secret" ? "password" : "text";
+        if (f.type === "number") { input.min = f.min || 0; }
+        if (f.type === "secret") input.autocomplete = "new-password";
+        input.spellcheck = false;
+        var cur = values[f.k];
+        input.value = f.type === "list" ? (cur || []).join(", ") : f.type === "secret" ? "" : (cur === undefined || cur === 0 ? "" : cur);
+        var dv = defaults[f.k];
+        input.placeholder = f.type === "list" ? (dv || []).join(", ") : f.type === "secret" ? (data.token_set && src === "managed" ? "(set: leave empty to keep it)" : "") : (dv === undefined || dv === 0 ? "" : String(dv));
+      }
+      input.disabled = !editable;
+      inputs[f.k] = { input: input, field: f };
+      if (f.type !== "check") { wrap.appendChild(lab); wrap.appendChild(input); }
+      if (f.hint) wrap.appendChild(el("div", f.hint, "field-hint"));
+      grid.appendChild(wrap);
+    });
+    card.appendChild(grid);
+
+    var clearTok = null;
+    if (def.id === "metrics" && data.token_set && src === "managed" && editable) {
+      var cl = el("label", null, "check");
+      clearTok = el("input"); clearTok.type = "checkbox";
+      cl.appendChild(clearTok); cl.appendChild(document.createTextNode(" Remove the token"));
+      card.appendChild(cl);
+    }
+
+    var errors = el("div", null, "error"); errors.setAttribute("role", "alert"); errors.hidden = true;
+    card.appendChild(errors);
+
+    var actions = el("div", null, "actions");
+    if (editable) {
+      var save = el("button", "Save", "btn"); save.type = "submit";
+      actions.appendChild(save);
+      if (src === "managed" && !def.noReset) {
+        var reset = el("button", "Reset to defaults", "btn btn-quiet"); reset.type = "button";
+        reset.addEventListener("click", function () {
+          ask("Reset " + def.title.toLowerCase() + " to the defaults?" + (def.restart ? " The change applies after the service restarts." : ""), "Reset").then(function (yes) {
+            if (yes) sendSetting(def, "DELETE", undefined, errors, [save, reset]);
+          });
+        });
+        actions.appendChild(reset);
+      }
+    }
+    card.appendChild(actions);
+
+    card.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var save = actions.querySelector("button[type=submit]");
+      if (toggle && !toggle.checked) { // turned off: the same as resetting
+        if (src === "managed") sendSetting(def, "DELETE", undefined, errors, [save]);
+        else toast("Already off.");
+        return;
+      }
+      var body = {};
+      Object.keys(inputs).forEach(function (k) {
+        var f = inputs[k].field, v = inputs[k].input;
+        if (f.type === "check") { body[k] = v.checked; return; }
+        var raw = v.value.trim();
+        if (f.type === "list") { body[k] = splitItems(raw); return; }
+        if (f.type === "number") { if (raw !== "") body[k] = parseInt(raw, 10); return; }
+        if (raw !== "") body[k] = raw;
+      });
+      if (clearTok && clearTok.checked) body.clear_token = true;
+      sendSetting(def, "PUT", body, errors, [save]);
+    });
+    return card;
+  }
+
+  function sendSetting(def, method, body, errors, buttons) {
+    buttons.forEach(function (b) { if (b) b.disabled = true; });
+    errors.hidden = true;
+    api(method, "/v1/settings/" + def.id, body).then(function (r) {
+      // r.restart_required says something is waiting for a restart, maybe from an earlier change: only this group's own
+      // need for one is said here.
+      toast(method === "DELETE" ? def.title + " reset to the defaults." : def.title + " saved" + (def.restart ? ". It applies after the restart." : " and applied."));
+      showRestartBanner(r.restart_items);
+      return loadSettings();
+    }).catch(function (e) {
+      if (e.status === 401) { signedOut(); return; }
+      errors.replaceChildren();
+      errors.appendChild(el("div", e.message));
+      var list = e.data && e.data.diagnostics;
+      if (Array.isArray(list)) list.slice(0, 6).forEach(function (d) { errors.appendChild(el("div", (d.where ? d.where + ": " : "") + d.message)); });
+      errors.hidden = false;
+      buttons.forEach(function (b) { if (b) b.disabled = false; });
+    });
+  }
+
   // ---- logs ----
 
   function loadLogs() {
@@ -970,6 +1298,9 @@
       sel.replaceChildren();
       cfgFiles.forEach(function (f) { var o = el("option", f.name); o.value = f.name; sel.appendChild(o); });
       if (keep && cfgFiles.some(function (f) { return f.name === keep; })) sel.value = keep;
+      var none = cfgFiles.length === 0; // a new install has no site file written by hand
+      $("c-empty").hidden = !none;
+      ["c-text", "c-validate", "c-save", "c-revert"].forEach(function (id) { $(id).disabled = none; });
       return openConfigFile();
     }).catch(failed);
   }
@@ -1183,7 +1514,7 @@
         $("h-email").value = s.email; $("h-https").value = s.https;
         $("h-http-on").checked = !!s.http; $("h-staging").checked = !!s.staging;
       } else if (d.acme) {
-        state.textContent = "Automatic certificates are already set up in main.conf (contact " + d.acme_email + "). Listeners: " + listeners + ". Use the Configuration editor to change them.";
+        state.textContent = "Automatic certificates are already set up in a configuration file on the server (contact " + d.acme_email + "). Listeners: " + listeners + ". They are changed in that file, not here.";
       } else {
         state.textContent = "Not set up. Listeners in the files: " + listeners + ".";
       }
@@ -1200,7 +1531,7 @@
     var body = { email: $("h-email").value.trim(), https: $("h-https").value.trim(), http: $("h-http-on").checked ? "0.0.0.0:80" : "", staging: $("h-staging").checked };
     btn.disabled = true; $("https-errors").hidden = true; $("https-after").hidden = true;
     api("PUT", "/v1/https", body).then(function (r) {
-      if (r.restart_required) showHTTPSAfter("Saved. The listeners change only when the service restarts: restart LOTUS (Windows: Start Menu, Restart LOTUS, or Restart-Service LOTUS in an Administrator shell; Linux: systemctl restart lotus). The admin page is unavailable for a moment.");
+      if (r.restart_required) showHTTPSAfter("Saved. These settings (how certificates are obtained) need a restart of the service: restart LOTUS (Windows: Start Menu, Restart LOTUS, or Restart-Service LOTUS in an Administrator shell; Linux: systemctl restart lotus). The admin page is unavailable for a moment. The listeners themselves are already applied.");
       else showHTTPSAfter("Saved and loaded.");
       return loadServer();
     }).catch(function (e) {
@@ -1214,10 +1545,10 @@
   });
 
   $("https-remove").addEventListener("click", function () {
-    ask("Remove the HTTPS setup made here? The listeners go away after the next restart.", "Remove").then(function (yes) {
+    ask("Remove the HTTPS setup made here? Its listeners are closed at once; requests that are running finish first.", "Remove").then(function (yes) {
       if (!yes) return;
       api("DELETE", "/v1/https").then(function (r) {
-        showHTTPSAfter(r.restart_required ? "Removed. Restart the LOTUS service to close the listeners." : "Removed.");
+        showHTTPSAfter(r.restart_required ? "Removed. Restart the LOTUS service to finish removing the certificate settings." : "Removed.");
         return loadServer();
       }).catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
     });

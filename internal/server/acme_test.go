@@ -513,13 +513,16 @@ func TestAutomaticCertificatesForSitesAddedByReload(t *testing.T) {
 	must(t, srv.Reload(&cfg2))
 	waitCert(t, env, "second.lotus-acme.test")
 
-	// Changing how certificates are obtained needs a restart.
+	// Changing how certificates are obtained needs a restart: the reload applies the rest and keeps the running ACME
+	// settings, and PendingRestart says the new ones wait.
 	cfg3 := cfg2
 	a := *cfg2.TLS.ACME
 	a.Email = "someone-else@example.test"
 	cfg3.TLS.ACME = &a
-	var rr *RestartRequiredError
-	if err := srv.Reload(&cfg3); !errors.As(err, &rr) {
-		t.Errorf("changing the ACME account in a reload: %v", err)
+	if p := srv.PendingRestart(&cfg3); len(p) != 1 || !strings.Contains(p[0], "acme") {
+		t.Errorf("pending after changing the ACME account: %v", p)
+	}
+	if err := srv.Reload(&cfg3); err != nil {
+		t.Errorf("changing the ACME account in a reload must not fail it: %v", err)
 	}
 }

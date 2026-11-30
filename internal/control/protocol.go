@@ -120,6 +120,9 @@ type Status struct {
 	MemoryBytes uint64     `json:"memory_bytes"`
 	Rejected    uint64     `json:"rejected_connections"`
 	Dropped     uint64     `json:"dropped_requests"`
+	// RestartRequired lists what the configuration files ask for that only a restart applies (limits, timeouts, the
+	// lowest TLS version, the admin and metrics settings). Empty when nothing waits.
+	RestartRequired []string `json:"restart_required"`
 }
 
 // Site is one entry of lotus.site.list.
@@ -219,6 +222,9 @@ type ReloadParams struct {
 type ReloadResult struct {
 	Generation  uint64            `json:"generation"`
 	Diagnostics []json.RawMessage `json:"diagnostics"` // warnings, in the format of `config validate --json`
+	// RestartRequired lists what the new configuration asks for that only a restart applies: the reload applied
+	// everything else and kept these as they run.
+	RestartRequired []string `json:"restart_required,omitempty"`
 }
 
 // StopParams are the parameters of lotus.stop.

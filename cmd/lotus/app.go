@@ -89,7 +89,7 @@ func (a *app) reload(path string) (control.ReloadResult, *control.Error) {
 	a.path, a.res = path, res
 	a.mu.Unlock()
 
-	out := control.ReloadResult{Generation: a.srv.Generation(), Diagnostics: []json.RawMessage{}}
+	out := control.ReloadResult{Generation: a.srv.Generation(), Diagnostics: []json.RawMessage{}, RestartRequired: a.srv.PendingRestart(res.Config)}
 	for _, d := range diags {
 		if b, err := json.Marshal(d); err == nil {
 			out.Diagnostics = append(out.Diagnostics, b)
@@ -106,22 +106,30 @@ func (a *app) Status() control.Status {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	a.mu.Lock()
-	path := a.path
+	path, files := a.path, a.res
 	a.mu.Unlock()
 	cfg := a.srv.Config()
+	pending := []string{}
+	if files != nil {
+		// What the files ask for, compared with what runs: a reload applied the rest of it and kept these.
+		if p := a.srv.PendingRestart(files.Config); p != nil {
+			pending = p
+		}
+	}
 	st := control.Status{
-		Version:     version.Version,
-		PID:         os.Getpid(),
-		Started:     a.started,
-		Uptime:      time.Since(a.started).Round(time.Second).String(),
-		Generation:  a.srv.Generation(),
-		ConfigFile:  path,
-		Sites:       len(cfg.Sites),
-		Goroutines:  runtime.NumGoroutine(),
-		MemoryBytes: m.Alloc,
-		Rejected:    a.srv.RejectedConnections(),
-		Dropped:     a.srv.DroppedRequests(),
-		Listeners:   []control.Listener{},
+		RestartRequired: pending,
+		Version:         version.Version,
+		PID:             os.Getpid(),
+		Started:         a.started,
+		Uptime:          time.Since(a.started).Round(time.Second).String(),
+		Generation:      a.srv.Generation(),
+		ConfigFile:      path,
+		Sites:           len(cfg.Sites),
+		Goroutines:      runtime.NumGoroutine(),
+		MemoryBytes:     m.Alloc,
+		Rejected:        a.srv.RejectedConnections(),
+		Dropped:         a.srv.DroppedRequests(),
+		Listeners:       []control.Listener{},
 	}
 	addrs := a.srv.Addrs()
 	for _, l := range cfg.Listeners {

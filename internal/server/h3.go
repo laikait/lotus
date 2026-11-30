@@ -117,7 +117,7 @@ func (s *Server) startH3(bl *boundListener, limits model.Limits) error {
 	alt := fmt.Sprintf(`h3=":%d"; ma=%d`, h.port, int(altSvcMaxAge/time.Second))
 	bl.altSvc.Store(&alt)
 	go func() {
-		if err := srv.ServeListener(h.ln); err != nil && err != http.ErrServerClosed {
+		if err := srv.ServeListener(h.ln); err != nil && err != http.ErrServerClosed && !bl.retired.Load() {
 			s.errc <- fmt.Errorf("listener %q (HTTP/3): %w", bl.conf.Name, err)
 		}
 	}()

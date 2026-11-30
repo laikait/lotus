@@ -4,23 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"time"
 
 	"github.com/laikait/lotus/internal/config/model"
 )
-
-// RestartRequiredError means the new configuration changes something that is
-// fixed while the server runs (listeners, connection limits, timeouts, the
-// minimum TLS version). The running configuration stays in place.
-type RestartRequiredError struct {
-	Items []string
-}
-
-func (e *RestartRequiredError) Error() string {
-	return "the new configuration changes settings that need a restart; the running configuration was kept:\n  - " +
-		strings.Join(e.Items, "\n  - ")
-}
 
 // Reload switches to a new configuration without dropping connections.
 //
@@ -32,9 +19,17 @@ func (e *RestartRequiredError) Error() string {
 // rotation) is the same operation: a reload with an unchanged configuration.
 //
 // What can change: sites, aliases, routes, certificates (tls manual), log
-// files, security headers, per-site body limits, trusted_proxies. What can't
-// (and gives a RestartRequiredError): listeners, server-wide limits and
-// timeouts, the minimum TLS version.
+// files, security headers, per-site body limits, trusted_proxies, and the
+// listeners: new ones are bound before the new configuration is used (a bind
+// that fails fails the reload), removed ones finish their running requests and
+// close, a changed one is a new listener on the new address (see
+// prepareListeners). What a running server can't change is the admin and
+// metrics listeners, the server-wide limits and timeouts, the control settings,
+// the minimum TLS version and how certificates are obtained. A reload does not
+// refuse a configuration for that: it applies everything else, keeps these
+// settings as they are running (see keepFixed), and PendingRestart says which
+// of them the files now ask for, until the service restarts. (Refusing would
+// stop every other change, such as a new site, until the next restart.)
 func (s *Server) Reload(cfg *model.Config) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
@@ -51,8 +46,9 @@ func (s *Server) reloadLocked(cfg *model.Config) error {
 		return &UnsupportedError{Items: items}
 	}
 	old := s.gen.Load()
-	if items := append(restartRequired(old.cfg, cfg), s.restartRequiredACME(cfg)...); len(items) > 0 {
-		return &RestartRequiredError{Items: items}
+	if items := s.PendingRestart(cfg); len(items) > 0 {
+		s.log.Info("these settings take effect when the service restarts", "settings", items)
+		cfg = keepFixed(old.cfg, cfg)
 	}
 
 	if s.acmeManager() == nil {
@@ -64,8 +60,14 @@ func (s *Server) reloadLocked(cfg *model.Config) error {
 	if err != nil {
 		return fmt.Errorf("reload failed, the running configuration was kept: %w", err)
 	}
+	change, err := s.prepareListeners(cfg)
+	if err != nil {
+		g.closeNow()
+		return fmt.Errorf("reload failed, the running configuration was kept: %w", err)
+	}
 	s.publish(g)
 	old.retire()
+	s.commitListeners(change)
 	s.manageCertificates(cfg)
 	s.log.Info("configuration reloaded", "sites", len(cfg.Sites), "took", time.Since(start).Round(time.Millisecond).String())
 	return nil
@@ -75,15 +77,7 @@ func (s *Server) reloadLocked(cfg *model.Config) error {
 // running server can't apply.
 func restartRequired(old, cfg *model.Config) []string {
 	var out []string
-	if len(old.Listeners) != len(cfg.Listeners) {
-		out = append(out, fmt.Sprintf("the number of listeners changed (%d to %d)", len(old.Listeners), len(cfg.Listeners)))
-	} else {
-		for i := range old.Listeners {
-			if old.Listeners[i] != cfg.Listeners[i] {
-				out = append(out, fmt.Sprintf("listener %q changed (name, address, https or http3)", old.Listeners[i].Name))
-			}
-		}
-	}
+	// Listeners are not here: prepareListeners applies them.
 	// max_request_body is per site and applied at request time; the rest is fixed.
 	a, b := old.Limits, cfg.Limits
 	a.MaxRequestBody, b.MaxRequestBody = 0, 0
@@ -108,6 +102,33 @@ func restartRequired(old, cfg *model.Config) []string {
 // restartRequiredACME is restartRequired for what depends on the running
 // manager: how certificates are obtained can't change in a reload.
 func (s *Server) restartRequiredACME(cfg *model.Config) []string { return s.acmeRestartRequired(cfg) }
+
+// PendingRestart lists what cfg asks for that the running server can't apply, in words for a person: the settings
+// that take effect only after the service restarts. It is empty when nothing is pending.
+func (s *Server) PendingRestart(cfg *model.Config) []string {
+	old := s.gen.Load()
+	if old == nil || cfg == nil {
+		return nil
+	}
+	return append(restartRequired(old.cfg, cfg), s.restartRequiredACME(cfg)...)
+}
+
+// keepFixed is cfg with the settings a running server can't change taken from old, so that a reload which applies the
+// rest leaves the running state consistent. cfg itself is not changed.
+func keepFixed(old, cfg *model.Config) *model.Config {
+	m := *cfg
+	body := m.Limits.MaxRequestBody // applied at request time
+	m.Limits = old.Limits
+	m.Limits.MaxRequestBody = body
+	m.Metrics = old.Metrics
+	m.Admin = old.Admin
+	m.Control = old.Control
+	m.TLS.MinVersion = old.TLS.MinVersion
+	if old.TLS.ACME != nil {
+		m.TLS.ACME = old.TLS.ACME
+	}
+	return &m
+}
 
 // ErrReloadInProgress is returned by TryReload when another reload is running.
 var ErrReloadInProgress = errors.New("a reload is already in progress")

@@ -61,7 +61,11 @@ fails the handshake just as over TCP).
   received). Under a flood of spoofed packets a server behind no filter spends CPU
   on handshakes; put UDP rate limits at the firewall if that is a risk for you.
 - **`reload`** applies everything that applies to TCP listeners. Turning `http3`
-  on or off, or changing the address, needs a restart, like any listener change.
+  on or off, or changing the address, replaces the listener: the new one (TCP and
+  UDP) is bound first, then the old one finishes its running requests and closes.
+  When the new listener needs the same port as the old one, the old one is closed
+  first, which is a gap of a moment; QUIC connections that were open are cut,
+  because they share the UDP socket.
 - **Shutdown** sends the clients a GOAWAY, lets running requests finish until the
   shutdown time limit, and then closes the connections.
 

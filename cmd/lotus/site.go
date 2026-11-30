@@ -49,8 +49,9 @@ func cmdSiteAdd(args []string, stdout, stderr io.Writer) int {
 	root := fs.String("root", "", "web directory (default "+sitefile.DefaultRoot("NAME")+")")
 	aliases := fs.String("aliases", "", "other host names, separated by commas (for example www.example.com)")
 	index := fs.String("index", "index.html", "index file(s), separated by commas (for example index.php,index.html)")
+	headers := fs.String("security-headers", "", `"basic" adds X-Content-Type-Options, X-Frame-Options and Referrer-Policy; empty adds none`)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: lotus site add [--root DIR] [--aliases A,B] [--index FILES] [--config FILE] <name>")
+		fmt.Fprintln(stderr, "usage: lotus site add [--root DIR] [--aliases A,B] [--index FILES] [--security-headers basic] [--config FILE] <name>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(reorderFlags(args)); err != nil {
@@ -64,7 +65,7 @@ func cmdSiteAdd(args []string, stdout, stderr io.Writer) int {
 	if hint := store.IncludeHint(); hint != "" {
 		fmt.Fprintln(stderr, "note: "+hint)
 	}
-	sp, err := store.Add(sitefile.Spec{Name: fs.Arg(0), Aliases: splitList(*aliases), Root: *root, Index: splitList(*index)}, true)
+	sp, err := store.Add(sitefile.Spec{Name: fs.Arg(0), Aliases: splitList(*aliases), Root: *root, Index: splitList(*index), SecurityHeaders: *headers}, true)
 	if err != nil {
 		return reportSiteError(stderr, err)
 	}
@@ -152,5 +153,9 @@ func reorderFlags(args []string) []string {
 
 // isBoolFlag names the flags of the commands that use reorderFlags that take no value.
 func isBoolFlag(a string) bool {
-	return strings.TrimLeft(a, "-") == "password-stdin"
+	switch strings.TrimLeft(a, "-") {
+	case "password-stdin", "https", "http3":
+		return true
+	}
+	return false // "address", "security-headers" and the others take a value
 }

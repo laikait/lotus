@@ -18,15 +18,17 @@ import (
 type fakeBackend struct {
 	reloads   int
 	reloadErr *control.Error // when set, Reload refuses
-	purged    []control.CachePurgeParams
-	renewed   []string
-	renewErr  *control.Error // when set, CertRenew refuses
-	stops     int
-	reopened  int
+	// pending is what a successful Reload says only a restart applies.
+	pending  []string
+	purged   []control.CachePurgeParams
+	renewed  []string
+	renewErr *control.Error // when set, CertRenew refuses
+	stops    int
+	reopened int
 }
 
 func (f *fakeBackend) Status() control.Status {
-	return control.Status{Version: "test", Uptime: "1m", Sites: 2}
+	return control.Status{Version: "test", Uptime: "1m", Sites: 2, RestartRequired: f.pending}
 }
 func (f *fakeBackend) Health() control.Health { return control.Health{Status: "ok"} }
 func (f *fakeBackend) Sites() []control.Site  { return []control.Site{{Name: "example.com"}} }
@@ -52,7 +54,7 @@ func (f *fakeBackend) Reload(string) (control.ReloadResult, *control.Error) {
 	if f.reloadErr != nil {
 		return control.ReloadResult{}, f.reloadErr
 	}
-	return control.ReloadResult{Generation: 7}, nil
+	return control.ReloadResult{Generation: 7, RestartRequired: f.pending}, nil
 }
 func (f *fakeBackend) Stop(bool, time.Duration)                               { f.stops++ }
 func (f *fakeBackend) ReopenLogs() (int, *control.Error)                      { f.reopened++; return 2, nil }

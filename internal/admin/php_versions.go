@@ -357,7 +357,7 @@ func (s *Server) phpMakePool(w http.ResponseWriter, r *http.Request, sess *sessi
 	sp = sp.AddPool(sitefile.PHPPoolSpec{
 		Name: name, Command: filepath.ToSlash(v.Exe), Processes: body.Processes, MaxRequests: 500, PHPIni: filepath.ToSlash(v.Ini), Timeout: 60,
 	})
-	s.saveServer(w, r, sess, "php pool made for "+version, name, sp, false)
+	s.saveServer(w, r, sess, "php pool made for "+version, name, sp)
 }
 
 // defaultPoolName is php83 for 8.3.x, or php83-37 when php83 is taken (two patch versions side by side).

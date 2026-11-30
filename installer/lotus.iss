@@ -72,11 +72,21 @@ Name: "{group}\Restart LOTUS"; Filename: "{sys}\WindowsPowerShell\v1.0\powershel
 Name: "{group}\Uninstall LOTUS"; Filename: "{uninstallexe}"
 
 [Run]
+; The first listener: port 80, or 8080 when another program (Apache, IIS) already holds 80. It is written to
+; sites.d\00-lotus-server.conf, so the Listeners page of the web admin can change it. An earlier install has a listener
+; in main.conf already; then "listener add" refuses (the name exists) and nothing changes. It runs before the check,
+; because a new main.conf has no listener of its own.
+Filename: "{app}\lotus.exe"; Parameters: "listener add http {code:ListenerHost|x}:80 --if-busy {code:ListenerHost|x}:8080 --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; StatusMsg: "Setting up the web server address..."
+; A new main.conf holds only the include line, so the web admin and the sample site are made here, as managed files
+; the web admin can change (Settings and Sites pages). An earlier install keeps its own main.conf, which already has
+; both, so these two run only for a new one (FreshConfig).
+Filename: "{app}\lotus.exe"; Parameters: "admin enable --address 127.0.0.1:7080 --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; Check: FreshConfig; StatusMsg: "Setting up the web admin..."
+Filename: "{app}\lotus.exe"; Parameters: "site add localhost --root C:/www/public_html --security-headers basic --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; Check: FreshConfig; StatusMsg: "Making the sample site..."
 Filename: "{app}\lotus.exe"; Parameters: "config validate ""{app}\main.conf"""; Flags: runhidden waituntilterminated; StatusMsg: "Checking the configuration..."
 Filename: "{app}\lotus.exe"; Parameters: "service install --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering the LOTUS service..."
 Filename: "{sys}\sc.exe"; Parameters: "start LOTUS"; Flags: runhidden waituntilterminated; StatusMsg: "Starting LOTUS..."
 Filename: "http://127.0.0.1:7080/"; Description: "Open the LOTUS admin in the browser"; Flags: postinstall shellexec skipifsilent nowait
-Filename: "http://127.0.0.1:8080/"; Description: "Open the sample site in the browser"; Flags: postinstall shellexec skipifsilent nowait unchecked
+Filename: "{code:SampleURL|x}"; Description: "Open the sample site in the browser"; Flags: postinstall shellexec skipifsilent nowait unchecked
 
 [UninstallRun]
 Filename: "{sys}\sc.exe"; Parameters: "stop LOTUS"; Flags: runhidden waituntilterminated; RunOnceId: "StopLotus"
@@ -85,6 +95,52 @@ Filename: "{app}\lotus.exe"; Parameters: "service uninstall"; Flags: runhidden w
 [Code]
 var
   AdminPage: TInputQueryWizardPage;
+  NetPage: TInputOptionWizardPage;
+  NewConfig: Boolean;
+
+// True when this install makes main.conf (no earlier one): the admin and the sample site are then made by commands.
+function FreshConfig: Boolean;
+begin
+  Result := NewConfig;
+end;
+
+// The address the first listener uses: this computer only, unless the box on the network page was ticked.
+function ListenerHost(Param: String): String;
+begin
+  if (NetPage <> nil) and NetPage.Values[0] then
+    Result := '0.0.0.0'
+  else
+    Result := '127.0.0.1';
+end;
+
+// The address of the sample site: the port of the listener that "listener add" wrote (80, or 8080 when 80 was busy).
+// An earlier install, whose listener is in main.conf, uses 8080.
+function SampleURL(Param: String): String;
+var
+  text: AnsiString;
+  addr, port: String;
+  p, q: Integer;
+begin
+  Result := 'http://127.0.0.1:8080/';
+  if LoadStringFromFile(ExpandConstant('{app}\sites.d\00-lotus-server.conf'), text) then begin
+    p := Pos('address "', text);
+    if p > 0 then begin
+      addr := Copy(text, p + 9, 200);
+      q := Pos('"', addr);
+      if q > 0 then begin
+        addr := Copy(addr, 1, q - 1);
+        q := Length(addr);
+        while (q > 0) and (addr[q] <> ':') do
+          q := q - 1;
+        port := Copy(addr, q + 1, 10);
+        if port = '80' then
+          Result := 'http://127.0.0.1/'
+        else
+          Result := 'http://127.0.0.1:' + port + '/';
+      end;
+    end;
+  end;
+end;
 
 // True if dir is not yet one of the entries of the system PATH.
 function NeedsPath(dir: string): Boolean;
@@ -122,6 +178,7 @@ var
   pwFile: string;
 begin
   if CurStep = ssInstall then begin
+    NewConfig := not FileExists(ExpandConstant('{app}\main.conf')); // before the files are copied
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop LOTUS', '', SW_HIDE, ewWaitUntilTerminated, rc);
     Sleep(2000);
     Exec(ExpandConstant('{sys}\sc.exe'), 'delete LOTUS', '', SW_HIDE, ewWaitUntilTerminated, rc);
@@ -154,6 +211,16 @@ begin
     AdminPage.Add('Password (at least 10 characters):', True);
     AdminPage.Add('Password again:', True);
     AdminPage.Values[0] := 'admin';
+  end;
+  // A new install only: an earlier one keeps the listener it has.
+  if not FileExists(ExpandConstant('{autopf}\Lotus\main.conf')) then begin
+    if AdminPage <> nil then
+      NetPage := CreateInputOptionPage(AdminPage.ID, 'Web server address', 'Who can reach the web server',
+        'LOTUS listens on port 80, or on port 8080 when another program (such as Apache) already uses port 80. By default only this computer can connect. You can add and change listeners later on the Listeners page of the web admin.', False, False)
+    else
+      NetPage := CreateInputOptionPage(wpSelectTasks, 'Web server address', 'Who can reach the web server',
+        'LOTUS listens on port 80, or on port 8080 when another program (such as Apache) already uses port 80. By default only this computer can connect. You can add and change listeners later on the Listeners page of the web admin.', False, False);
+    NetPage.Add('Let other computers on the network connect (listen on all addresses)');
   end;
 end;
 

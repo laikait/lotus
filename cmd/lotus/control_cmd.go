@@ -134,6 +134,9 @@ func cmdReload(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "configuration reloaded (generation %d)\n", res.Generation)
+	for _, item := range res.RestartRequired {
+		fmt.Fprintf(stdout, "note: restart the service to apply: %s\n", item)
+	}
 	return exitOK
 }
 
@@ -194,6 +197,9 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "goroutines: %d, memory in use: %.1f MiB\n", st.Goroutines, float64(st.MemoryBytes)/(1<<20))
 	fmt.Fprintf(stdout, "connections refused at the limit: %d, requests rejected before routing: %d\n", st.Rejected, st.Dropped)
+	for _, item := range st.RestartRequired {
+		fmt.Fprintf(stdout, "restart needed to apply: %s\n", item)
+	}
 	return exitOK
 }
 

@@ -2,7 +2,6 @@ package admin
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/laikait/lotus/internal/sitefile"
 )
@@ -10,9 +9,6 @@ import (
 // PHP pools and the HTTPS wizard. Both write the managed server file (sites.d/00-lotus-server.conf) through
 // sitefile, so they get the same checks as the Sites page: the whole configuration is validated, the file is put back
 // if it is not valid or the server refuses it.
-
-// restartPhrase is in the server's message when a change can't be applied by a reload (see server.RestartRequiredError).
-const restartPhrase = "need a restart"
 
 func (s *Server) serverSpec(w http.ResponseWriter) (sitefile.ServerSpec, bool) {
 	sp, editable, err := s.opts.Sites.Server()
@@ -63,7 +59,7 @@ func (s *Server) phpPoolSave(w http.ResponseWriter, r *http.Request, sess *sessi
 	if !replaced {
 		sp = sp.AddPool(body)
 	}
-	s.saveServer(w, r, sess, "php pool saved", name, sp, false)
+	s.saveServer(w, r, sess, "php pool saved", name, sp)
 }
 
 func (s *Server) phpPoolDelete(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -77,10 +73,10 @@ func (s *Server) phpPoolDelete(w http.ResponseWriter, r *http.Request, sess *ses
 		found = found || p.Name == name
 	}
 	if !found {
-		writeError(w, http.StatusNotFound, "there is no such pool in the server settings file (pools in main.conf are changed in the configuration editor)")
+		writeError(w, http.StatusNotFound, "there is no such pool in the server settings file (a pool written in a configuration file is changed in that file on the server)")
 		return
 	}
-	s.saveServer(w, r, sess, "php pool deleted", name, sp.WithoutPool(name), false)
+	s.saveServer(w, r, sess, "php pool deleted", name, sp.WithoutPool(name))
 }
 
 // phpDefaultSet chooses the pool that new PHP sites start with.
@@ -104,7 +100,7 @@ func (s *Server) phpDefaultSet(w http.ResponseWriter, r *http.Request, sess *ses
 		return
 	}
 	sp.DefaultPHP = body.Name
-	s.saveServer(w, r, sess, "default php set", body.Name, sp, false)
+	s.saveServer(w, r, sess, "default php set", body.Name, sp)
 }
 
 func (s *Server) phpPoolRestart(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -151,7 +147,7 @@ func (s *Server) httpsSave(w http.ResponseWriter, r *http.Request, sess *session
 		return
 	}
 	sp.HTTPS = &body
-	s.saveServer(w, r, sess, "https saved", "https", sp, true)
+	s.saveServer(w, r, sess, "https saved", "https", sp)
 }
 
 func (s *Server) httpsDelete(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -164,13 +160,14 @@ func (s *Server) httpsDelete(w http.ResponseWriter, r *http.Request, sess *sessi
 		return
 	}
 	sp.HTTPS = nil
-	s.saveServer(w, r, sess, "https removed", "https", sp, true)
+	s.saveServer(w, r, sess, "https removed", "https", sp)
 }
 
-// saveServer writes the server settings file, loads it, and answers. A reload the server refuses undoes the change,
-// except for settings that need a restart (listeners, TLS) when restartOK: those stay in the file, and the answer
-// says to restart the service.
-func (s *Server) saveServer(w http.ResponseWriter, r *http.Request, sess *session, action, what string, sp sitefile.ServerSpec, restartOK bool) {
+// saveServer writes the server settings file, loads it, and answers. A reload the server refuses undoes the change.
+// Settings that only a restart applies (limits, the lowest TLS version, the admin and metrics settings, how
+// certificates are obtained) do not make the reload fail: the server applies the rest and says which ones wait, and the
+// answer carries that list as restart_required.
+func (s *Server) saveServer(w http.ResponseWriter, r *http.Request, sess *session, action, what string, sp sitefile.ServerSpec) {
 	old, err := s.opts.Sites.SaveServer(sp)
 	if err != nil {
 		s.siteFailure(w, r, sess, action, what, err)
@@ -178,12 +175,6 @@ func (s *Server) saveServer(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	res, rerr := s.opts.Backend.Reload("")
 	if rerr != nil {
-		if restartOK && strings.Contains(rerr.Message, restartPhrase) {
-			s.keepVersion(sitefile.SiteFileName(sitefile.ServerFile), old, sess.user)
-			s.log.Info("server settings saved; a restart is needed", "action", action, "user", sess.user, "ip", remote(r))
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "restart_required": true, "message": rerr.Message})
-			return
-		}
 		s.opts.Sites.Restore(sitefile.ServerFile, old)
 		s.log.Warn("server settings change undone: the reload was refused", "action", action, "user", sess.user, "ip", remote(r), "reason", rerr.Message)
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
@@ -192,6 +183,11 @@ func (s *Server) saveServer(w http.ResponseWriter, r *http.Request, sess *sessio
 		return
 	}
 	s.keepVersion(sitefile.SiteFileName(sitefile.ServerFile), old, sess.user)
-	s.log.Info("server settings changed", "action", action, "what", what, "user", sess.user, "ip", remote(r), "generation", res.Generation)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "generation": res.Generation})
+	s.log.Info("server settings changed", "action", action, "what", what, "user", sess.user, "ip", remote(r), "generation", res.Generation, "restart_needed", res.RestartRequired)
+	out := map[string]any{"ok": true, "generation": res.Generation}
+	if len(res.RestartRequired) > 0 {
+		out["restart_required"] = true
+		out["restart_items"] = res.RestartRequired
+	}
+	writeJSON(w, http.StatusOK, out)
 }

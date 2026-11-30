@@ -88,41 +88,69 @@ func TestFailedReloadKeepsTheRunningConfiguration(t *testing.T) {
 	}
 }
 
-func TestReloadRefusesWhatNeedsARestart(t *testing.T) {
-	root := docroot(t, "x")
-	h := start(t, baseConfig(siteConf("a.test", root, "http")))
+// Settings a running server can't change do not stop a reload: everything else is applied, the running values of
+// these settings are kept, and PendingRestart says what the files ask for. (A reload that refused them would also
+// refuse every other change, such as a new site, until the next restart.)
+func TestReloadAppliesTheRestOfWhatNeedsARestart(t *testing.T) {
+	rootA, rootB := docroot(t, "x"), docroot(t, "y")
+	h := start(t, baseConfig(siteConf("a.test", rootA, "http")))
 	base := "http://" + h.addr("http")
-
-	tests := map[string]func(*model.Config){
-		"listener address": func(c *model.Config) { c.Listeners[0].Address = "127.0.0.1:1" },
-		"listener https":   func(c *model.Config) { c.Listeners[0].HTTPS = true },
-		"new listener": func(c *model.Config) {
-			c.Listeners = append(c.Listeners, model.Listener{Name: "x", Address: "127.0.0.1:0"})
-		},
-		"connection limit": func(c *model.Config) { withLimits(c, func(l *model.Limits) { l.MaxConnections = 5 }) },
-		"timeout": func(c *model.Config) {
-			withLimits(c, func(l *model.Limits) { l.IdleTimeout = model.Duration(time.Second) })
-		},
-		"tls min version": func(c *model.Config) { c.TLS.MinVersion = "1.3" },
+	if p := h.srv.PendingRestart(baseConfig(siteConf("a.test", rootA, "http"))); len(p) != 0 {
+		t.Fatalf("nothing is pending yet: %v", p)
 	}
-	for name, mutate := range tests {
-		cfg := baseConfig(siteConf("a.test", root, "http"))
-		mutate(cfg)
-		err := h.srv.Reload(cfg)
-		var rr *RestartRequiredError
-		if !errors.As(err, &rr) {
-			t.Errorf("%s: err = %v, want a RestartRequiredError", name, err)
+
+	// Listeners are not here: a reload applies them (listeners_test.go).
+	tests := map[string]struct {
+		mutate  func(*model.Config)
+		pending string
+	}{
+		"connection limit": {func(c *model.Config) { withLimits(c, func(l *model.Limits) { l.MaxConnections = 5 }) }, "server-wide limits"},
+		"timeout": {func(c *model.Config) {
+			withLimits(c, func(l *model.Limits) { l.IdleTimeout = model.Duration(time.Second) })
+		}, "server-wide limits"},
+		"tls min version": {func(c *model.Config) { c.TLS.MinVersion = "1.3" }, "tls min_version"},
+		"admin":           {func(c *model.Config) { c.Admin = &model.Admin{Address: "127.0.0.1:0"} }, "admin"},
+		"metrics":         {func(c *model.Config) { c.Metrics = &model.Metrics{Address: "127.0.0.1:0", Path: "/metrics"} }, "metrics"},
+	}
+	for name, tc := range tests {
+		// The same reload also changes the site's content: that part is applied.
+		cfg := baseConfig(siteConf("a.test", rootB, "http"))
+		tc.mutate(cfg)
+		pending := h.srv.PendingRestart(cfg)
+		if len(pending) != 1 || !strings.Contains(pending[0], tc.pending) {
+			t.Errorf("%s: pending = %v, want one item about %q", name, pending, tc.pending)
 		}
-		if got := bodyOf(t, base, "a.test"); got != "x" {
-			t.Errorf("%s: the running configuration changed: %q", name, got)
+		if err := h.srv.Reload(cfg); err != nil {
+			t.Errorf("%s: the reload must not refuse what only a restart applies: %v", name, err)
+		}
+		if got := bodyOf(t, base, "a.test"); got != "y" {
+			t.Errorf("%s: the rest of the change was not applied: %q", name, got)
+		}
+		// The running settings are the old ones: they are still pending after the reload.
+		if again := h.srv.PendingRestart(cfg); len(again) != 1 {
+			t.Errorf("%s: pending after the reload = %v", name, again)
+		}
+		run := h.srv.Config()
+		if run.Limits != model.DefaultLimits() || run.TLS.MinVersion != "1.2" || run.Admin != nil || run.Metrics != nil {
+			t.Errorf("%s: a fixed setting changed while running: %+v admin=%v metrics=%v", name, run.Limits, run.Admin, run.Metrics)
+		}
+		// Back to what runs: nothing is pending.
+		if err := h.srv.Reload(baseConfig(siteConf("a.test", rootA, "http"))); err != nil {
+			t.Fatal(err)
+		}
+		if p := h.srv.PendingRestart(baseConfig(siteConf("a.test", rootA, "http"))); len(p) != 0 {
+			t.Errorf("%s: still pending: %v", name, p)
 		}
 	}
 
 	// A per-site max_request_body is not one of them.
-	cfg := baseConfig(siteConf("a.test", root, "http"))
+	cfg := baseConfig(siteConf("a.test", rootA, "http"))
 	cfg.Sites[0].Limits.MaxRequestBody = 1 << 10
 	if err := h.srv.Reload(cfg); err != nil {
 		t.Errorf("a per-site body limit can be reloaded: %v", err)
+	}
+	if p := h.srv.PendingRestart(cfg); len(p) != 0 {
+		t.Errorf("a per-site body limit is not pending: %v", p)
 	}
 }
 
@@ -380,12 +408,4 @@ func tryGet(url, host string) (status int, body string, err error) {
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(b), err
-}
-
-// The web admin recognises a change that needs a restart by this phrase (internal/admin/server_settings.go).
-func TestRestartRequiredMessageKeepsTheAdminsPhrase(t *testing.T) {
-	msg := (&RestartRequiredError{Items: []string{"x"}}).Error()
-	if !strings.Contains(msg, "need a restart") {
-		t.Errorf("the message %q no longer says \"need a restart\"; update restartPhrase in internal/admin", msg)
-	}
 }

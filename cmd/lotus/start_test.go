@@ -276,14 +276,26 @@ func TestReloadOnRequest(t *testing.T) {
 		t.Errorf("after an invalid reload the old configuration must serve: %d %q", code, body)
 	}
 
-	// 3. A change that needs a restart is refused with the reason.
-	write(reloadConfigText(freePort(t), root, `route = "/ping" { return 200 "pong" }`))
-	reload("reload failed")
-	if !strings.Contains(stderr.String(), "need a restart") {
+	// 3. A listener that moves is applied by the reload: the server answers on the new port.
+	newPort := freePort(t)
+	write(reloadConfigText(newPort, root, `route = "/ping" { return 200 "pong" }`))
+	reload("msg=\"configuration reloaded\"")
+	addr = fmt.Sprintf("127.0.0.1:%d", newPort)
+	if code, body := get("/ping"); code != 200 || strings.TrimSpace(body) != "pong" {
+		t.Errorf("on the new port after the reload: %d %q", code, body)
+	}
+
+	// 3b. A change that needs a restart (a server-wide limit) does not stop the reload: the rest is applied (the new
+	// route answers) and the log says which setting waits for a restart.
+	limited := strings.Replace(reloadConfigText(newPort, root, `route = "/ping" { return 200 "limited" }`),
+		"server {\n", "server {\n    limits { max_connections 5 }\n", 1)
+	write(limited)
+	reload("msg=\"configuration reloaded\"")
+	if !strings.Contains(stderr.String(), "take effect when the service restarts") {
 		t.Errorf("the log must say a restart is needed:\n%s", stderr.String())
 	}
-	if code, _ := get("/ping"); code != 200 {
-		t.Errorf("after a refused reload: %d", code)
+	if code, body := get("/ping"); code != 200 || strings.TrimSpace(body) != "limited" {
+		t.Errorf("the rest of the change was not applied: %d %q", code, body)
 	}
 
 	// 4. A file that can't be read at all is refused too.

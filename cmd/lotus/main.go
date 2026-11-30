@@ -52,6 +52,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdAdmin(args[1:], stdout, stderr)
 	case "site":
 		return cmdSite(args[1:], stdout, stderr)
+	case "listener":
+		return cmdListener(args[1:], stdout, stderr)
 	case "compat":
 		return cmdCompat(args[1:], stdout, stderr)
 	case "help", "--help", "-h":
@@ -111,9 +113,11 @@ Commands:
   certs [--json] [--warn-days N]
                               List the certificates in use and when they expire
   admin passwd [--role admin|viewer] <name>
-                              Add a web admin account or change its password; also: admin users
-  site add [--root DIR] [--aliases A,B] <name>
+                              Add a web admin account or change its password; also: admin users, admin enable [--address HOST:PORT]
+  site add [--root DIR] [--aliases A,B] [--security-headers basic] <name>
                               Add a site (a file in the sites.d folder); also: site list, site remove <name>
+  listener add [--https] [--http3] [--if-busy ADDRESS] <name> <address>
+                              Add a listener (where the server accepts connections); also: listener list, listener remove <name>
   cache status [--zone NAME] [--json]
                               Show the response cache zones: size, entries, hit rate
   cache purge [--zone NAME] [--host HOST] (--path PATH | --prefix PREFIX | --all)

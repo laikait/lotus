@@ -112,25 +112,29 @@ func TestConfigHistory(t *testing.T) {
 		t.Errorf("version: %d %s", rec.Code, rec.Body)
 	}
 
-	// Editing the main file keeps its earlier text too.
-	main, _ := os.ReadFile(filepath.Join(dir, "main.conf"))
-	body := `{"name":"main.conf","content":` + jsonString(string(main)+"\n# a note\n") + `}`
-	if rec := e.do("PUT", "/v1/config/file", body, csrf, cookie); rec.Code != 200 {
-		t.Fatalf("save main: %d %s", rec.Code, rec.Body)
+	// Editing a hand-written site file in the editor keeps its earlier text too.
+	hand := "sites.d/hand.conf"
+	handText := "site \"hand.test\" {\n    root \"" + web + "\"\n    tls off\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "sites.d", "hand.conf"), []byte(handText), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if rec := e.do("GET", "/v1/config/history?name=main.conf", "", "", cookie); !strings.Contains(rec.Body.String(), `"who":"ada"`) {
-		t.Errorf("main history: %s", rec.Body)
+	body := `{"name":"` + hand + `","content":` + jsonString(handText+"\n# a note\n") + `}`
+	if rec := e.do("PUT", "/v1/config/file", body, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("save hand-written site: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/config/history?name="+hand, "", "", cookie); !strings.Contains(rec.Body.String(), `"who":"ada"`) {
+		t.Errorf("history of the hand-written site: %s", rec.Body)
 	}
 
-	// Only ids and names the program made are accepted.
-	for _, q := range []string{"name=main.conf&id=../../main", "name=main.conf&id=20260101-000000-x", "name=../x&id=" + id, "name=sites.d/h.test.conf&id=" + id + ".conf"} {
+	// Only ids and names the program made are accepted; the main file is not one of them.
+	for _, q := range []string{"name=" + hand + "&id=../../main", "name=" + hand + "&id=20260101-000000-x", "name=../x&id=" + id, "name=sites.d/h.test.conf&id=" + id + ".conf", "name=main.conf&id=" + id} {
 		if rec := e.do("GET", "/v1/config/version?"+q, "", "", cookie); rec.Code != 404 {
 			t.Errorf("%s: %d", q, rec.Code)
 		}
 	}
 	// A viewer reads no history.
 	vcookie, _ := e.signIn("vic", "another long secret")
-	if rec := e.do("GET", "/v1/config/history?name=main.conf", "", "", vcookie); rec.Code != 403 {
+	if rec := e.do("GET", "/v1/config/history?name="+hand, "", "", vcookie); rec.Code != 403 {
 		t.Errorf("viewer: %d", rec.Code)
 	}
 }

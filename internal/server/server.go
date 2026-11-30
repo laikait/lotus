@@ -75,6 +75,8 @@ type Server struct {
 	cacheMu sync.Mutex
 	caches  map[string]*cache.Store
 
+	// listeners is replaced as a whole by a reload (never changed in place); read it with listenerList.
+	lmu       sync.RWMutex
 	listeners []*boundListener
 
 	stats   serverStats
@@ -96,6 +98,8 @@ type boundListener struct {
 	// altSvc is the Alt-Svc header value announcing HTTP/3 on responses over
 	// TCP; nil until HTTP/3 is running.
 	altSvc atomic.Pointer[string]
+	// retired is set when a reload stops this listener, so that closing its sockets is not reported as a failure.
+	retired atomic.Bool
 }
 
 // New prepares a server: it opens document roots and log files, loads
@@ -123,7 +127,8 @@ func New(cfg *model.Config, opts Options) (*Server, error) {
 		opts:          opts,
 		limiter:       newConnLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxConnectionsPerIP),
 		defaultAccess: logging.NewAccess(opts.Stdout),
-		errc:          make(chan error, len(cfg.Listeners)),
+		// Room for a failure of every listener, also of the ones a reload adds later.
+		errc: make(chan error, len(cfg.Listeners)+64),
 	}
 	s.tracker = newConnTracker(s.log)
 	s.compLimiter = compress.NewLimiter(0)
@@ -144,27 +149,7 @@ func New(cfg *model.Config, opts Options) (*Server, error) {
 	s.publish(g)
 
 	for _, l := range cfg.Listeners {
-		name := l.Name
-		lh := &listenerHandler{srv: s, listener: name}
-		srv := &http.Server{
-			Handler:           lh,
-			ReadHeaderTimeout: time.Duration(cfg.Limits.HeaderTimeout),
-			ReadTimeout:       time.Duration(cfg.Limits.ReadTimeout),
-			WriteTimeout:      time.Duration(cfg.Limits.WriteTimeout),
-			IdleTimeout:       time.Duration(cfg.Limits.IdleTimeout),
-			MaxHeaderBytes:    int(cfg.Limits.MaxHeaderBytes),
-			ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
-			ConnState:         s.tracker.hook,
-			ConnContext:       s.tracker.connContext,
-		}
-		if l.HTTPS {
-			srv.TLSConfig = newTLSConfig(cfg.TLS.MinVersion, func() *vhost.Table[*siteRuntime] {
-				return s.gen.Load().tables[name]
-			}, s.acmeManager)
-		}
-		bl := &boundListener{conf: l, srv: srv, https: l.HTTPS}
-		lh.bl = bl
-		s.listeners = append(s.listeners, bl)
+		s.listeners = append(s.listeners, s.newBoundListener(cfg, l))
 	}
 	return s, nil
 }
@@ -414,18 +399,10 @@ func (s *Server) Start() error {
 		return errors.New("server already started")
 	}
 	for _, bl := range s.listeners {
-		var ln net.Listener
-		var err error
-		if bl.conf.HTTP3 {
-			ln, bl.udp, err = listenTCPAndUDP(bl.conf.Address)
-		} else {
-			ln, err = net.Listen("tcp", bl.conf.Address)
-		}
-		if err != nil {
+		if err := s.bindTCP(bl); err != nil {
 			s.releaseBound()
 			return fmt.Errorf("listener %q: %w", bl.conf.Name, err)
 		}
-		bl.ln = s.limiter.wrap(ln)
 	}
 	limits := s.gen.Load().cfg.Limits
 	for _, bl := range s.listeners {
@@ -447,12 +424,7 @@ func (s *Server) Start() error {
 		s.log.Info("metrics listening", "address", s.metrics.ln.Addr().String())
 	}
 	for _, bl := range s.listeners {
-		go s.serve(bl)
-		kind := "http"
-		if bl.https {
-			kind = "https"
-		}
-		s.log.Info("listening", "listener", bl.conf.Name, "address", bl.ln.Addr().String(), "protocol", kind)
+		s.startServing(bl)
 	}
 	s.manageCertificates(s.gen.Load().cfg)
 	return nil
@@ -490,7 +462,7 @@ func (s *Server) serve(bl *boundListener) {
 	} else {
 		err = bl.srv.Serve(bl.ln)
 	}
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err != nil && !errors.Is(err, http.ErrServerClosed) && !bl.retired.Load() {
 		s.errc <- fmt.Errorf("listener %q: %w", bl.conf.Name, err)
 	}
 }
@@ -502,7 +474,7 @@ func (s *Server) Errors() <-chan error { return s.errc }
 // It is only meaningful after Start (the port may have been chosen by the OS).
 func (s *Server) Addrs() map[string]net.Addr {
 	out := map[string]net.Addr{}
-	for _, bl := range s.listeners {
+	for _, bl := range s.listenerList() {
 		if bl.ln != nil {
 			out[bl.conf.Name] = bl.ln.Addr()
 		}
@@ -526,11 +498,12 @@ func (s *Server) RejectedPerIPConnections() uint64 { return s.limiter.rejectedIP
 // ends, then closes everything. It is safe to call more than once.
 func (s *Server) Shutdown(ctx context.Context) error {
 	var wg sync.WaitGroup
-	errs := make(chan error, len(s.listeners))
+	list := s.listenerList()
+	errs := make(chan error, 2*len(list))
 	if s.metrics != nil {
 		s.metrics.stop(ctx)
 	}
-	for _, bl := range s.listeners {
+	for _, bl := range list {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

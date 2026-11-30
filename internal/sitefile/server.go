@@ -46,11 +46,57 @@ type HTTPSSpec struct {
 	Staging bool   `json:"staging"`        // use the test CA
 }
 
+// ListenerSpec is one listener made on the Listeners page: where the server accepts connections.
+type ListenerSpec struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`         // host:port, such as 0.0.0.0:80, 127.0.0.1:8080 or [::]:443
+	HTTPS   bool   `json:"https,omitempty"` // TLS on this listener
+	HTTP3   bool   `json:"http3,omitempty"` // also HTTP/3 over UDP on the same port; needs HTTPS
+}
+
+// MaxListeners is the most listeners the managed file holds.
+const MaxListeners = 20
+
 // ServerSpec is everything the managed server file says.
 type ServerSpec struct {
-	PHP        []PHPPoolSpec `json:"php,omitempty"`
-	DefaultPHP string        `json:"default_php,omitempty"` // the pool new PHP sites use; one of PHP
-	HTTPS      *HTTPSSpec    `json:"https,omitempty"`
+	PHP        []PHPPoolSpec  `json:"php,omitempty"`
+	DefaultPHP string         `json:"default_php,omitempty"` // the pool new PHP sites use; one of PHP
+	Listeners  []ListenerSpec `json:"listeners,omitempty"`
+	HTTPS      *HTTPSSpec     `json:"https,omitempty"`
+	// The server settings (limits, proxies, TLS, compression, admin, metrics): see settings.go. The fields are
+	// written at the top level of the spec.
+	SettingsSpec
+}
+
+// WithoutListener removes a listener.
+func (sp ServerSpec) WithoutListener(name string) ServerSpec {
+	var keep []ListenerSpec
+	for _, l := range sp.Listeners {
+		if l.Name != name {
+			keep = append(keep, l)
+		}
+	}
+	sp.Listeners = keep
+	return sp
+}
+
+// AddListener adds a listener (at the end).
+func (sp ServerSpec) AddListener(l ListenerSpec) ServerSpec {
+	sp.Listeners = append(append([]ListenerSpec(nil), sp.Listeners...), l)
+	return sp
+}
+
+// ReplaceListener changes the listener called name, keeping its place. ok is false when there is none.
+func (sp ServerSpec) ReplaceListener(name string, l ListenerSpec) (ServerSpec, bool) {
+	out := append([]ListenerSpec(nil), sp.Listeners...)
+	for i := range out {
+		if out[i].Name == name {
+			out[i] = l
+			sp.Listeners = out
+			return sp, true
+		}
+	}
+	return sp, false
 }
 
 // DefaultPool is the pool a new PHP site gets: the chosen default, else the first pool. "" when there is none.
@@ -93,7 +139,8 @@ func (sp ServerSpec) AddPool(p PHPPoolSpec) ServerSpec {
 var (
 	emailRe   = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$`)
 	commandRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
-	hostRe    = regexp.MustCompile(`^[A-Za-z0-9.-]*$|^\[[0-9A-Fa-f:]+\]$`)
+	// A host name or IPv4 address, or an IPv6 address (net.SplitHostPort has taken the brackets off it).
+	hostRe = regexp.MustCompile(`^[A-Za-z0-9.-]*$|^[0-9A-Fa-f:]+$`)
 )
 
 // Names of the listeners the wizard makes. Another listener with the same name makes the check fail, as it should.
@@ -114,6 +161,15 @@ func NormalizeServer(sp ServerSpec) ServerSpec {
 			p.Timeout = 60
 		}
 	}
+	for i := range sp.Listeners {
+		l := &sp.Listeners[i]
+		l.Name = strings.TrimSpace(l.Name)
+		l.Address = strings.TrimSpace(l.Address)
+		if !l.HTTPS {
+			l.HTTP3 = false // HTTP/3 is TLS only
+		}
+	}
+	sp.SettingsSpec = normalizeServerSettings(sp.SettingsSpec)
 	if sp.HTTPS != nil {
 		h := *sp.HTTPS
 		h.Email = strings.TrimSpace(h.Email)
@@ -177,6 +233,31 @@ func ValidateServer(sp ServerSpec) error {
 	if sp.DefaultPHP != "" && !seen[sp.DefaultPHP] {
 		return fmt.Errorf("the default PHP pool %q is not one of the pools here", sp.DefaultPHP)
 	}
+	if len(sp.Listeners) > MaxListeners {
+		return fmt.Errorf("at most %d listeners", MaxListeners)
+	}
+	listenerSeen := map[string]bool{}
+	for _, l := range sp.Listeners {
+		if !backendRe.MatchString(l.Name) {
+			return fmt.Errorf("listener name %q: use letters, digits, _ and - only (up to 64)", l.Name)
+		}
+		if sp.HTTPS != nil && (l.Name == HTTPSListener || l.Name == HTTPListener) {
+			return fmt.Errorf("the listener name %q is used by the HTTPS setup", l.Name)
+		}
+		if listenerSeen[l.Name] {
+			return fmt.Errorf("listener %q is listed twice", l.Name)
+		}
+		listenerSeen[l.Name] = true
+		if err := checkAddress(l.Address); err != nil {
+			return fmt.Errorf("listener %q: %w", l.Name, err)
+		}
+		if l.HTTP3 && !l.HTTPS {
+			return fmt.Errorf("listener %q: HTTP/3 needs HTTPS", l.Name)
+		}
+	}
+	if err := validateServerSettings(sp.SettingsSpec); err != nil {
+		return err
+	}
 	if h := sp.HTTPS; h != nil {
 		if len(h.Email) > 254 || !emailRe.MatchString(h.Email) {
 			return fmt.Errorf("%q is not an e-mail address (the certificate authority sends expiry warnings to it)", h.Email)
@@ -212,16 +293,38 @@ func RenderServer(sp ServerSpec) string {
 		}
 		fmt.Fprintf(&b, "    timeout %ds\n}\n", p.Timeout)
 	}
+	for _, l := range sp.Listeners {
+		fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n", l.Name, l.Address)
+		if l.HTTPS {
+			b.WriteString("    protocol https\n")
+		}
+		if l.HTTP3 {
+			b.WriteString("    http3 true\n")
+		}
+		b.WriteString("}\n")
+	}
 	if h := sp.HTTPS; h != nil {
 		if h.HTTP != "" {
 			fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n}\n", HTTPListener, h.HTTP)
 		}
 		fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n    protocol https\n}\n", HTTPSListener, h.HTTPS)
-		fmt.Fprintf(&b, "\ntls {\n    acme {\n        email %q\n", h.Email)
-		if h.Staging {
-			fmt.Fprintf(&b, "        ca %q\n", StagingCA)
+	}
+	renderSettings(&b, sp.SettingsSpec)
+	// One tls block: the lowest TLS version of the settings and the acme block of the HTTPS setup are in the same
+	// directive, and a directive can be written only once.
+	if sp.TLSMinVersion != "" || sp.HTTPS != nil {
+		b.WriteString("\ntls {\n")
+		if sp.TLSMinVersion != "" {
+			fmt.Fprintf(&b, "    min_version %q\n", sp.TLSMinVersion)
 		}
-		b.WriteString("    }\n}\n")
+		if h := sp.HTTPS; h != nil {
+			fmt.Fprintf(&b, "    acme {\n        email %q\n", h.Email)
+			if h.Staging {
+				fmt.Fprintf(&b, "        ca %q\n", StagingCA)
+			}
+			b.WriteString("    }\n")
+		}
+		b.WriteString("}\n")
 	}
 	return b.String()
 }
@@ -284,7 +387,7 @@ func (s *Store) SaveServer(sp ServerSpec) (old []byte, err error) {
 	} else {
 		old = nil
 	}
-	if len(sp.PHP) == 0 && sp.HTTPS == nil {
+	if len(sp.PHP) == 0 && len(sp.Listeners) == 0 && sp.HTTPS == nil && sp.SettingsSpec.IsEmpty() {
 		if old == nil {
 			return nil, nil
 		}

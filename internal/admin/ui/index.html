@@ -13,6 +13,7 @@
   <nav id="nav" class="nav" hidden aria-label="Main">
     <a href="#dashboard" data-view="dashboard">Dashboard</a>
     <a href="#sites" data-view="sites">Sites</a>
+    <a href="#listeners" data-view="listeners">Listeners</a>
     <a href="#traffic" data-view="traffic">Traffic</a>
     <a href="#cache" data-view="cache">Cache</a>
     <a href="#php" data-view="php">PHP</a>
@@ -20,6 +21,7 @@
     <a href="#config" data-view="config" data-admin>Configuration</a>
     <a href="#users" data-view="users" data-admin>Users</a>
     <a href="#server" data-view="server">Server</a>
+    <a href="#settings" data-view="settings" data-admin>Settings</a>
   </nav>
   <span class="spacer"></span>
   <span id="who" class="who" hidden></span>
@@ -40,6 +42,12 @@
   </section>
 
   <div id="toast" class="toast" role="status" hidden></div>
+
+  <div id="restart-banner" class="notice banner" role="status" hidden>
+    <strong>Restart the LOTUS service to apply these settings:</strong>
+    <ul id="restart-items"></ul>
+    <span class="muted">Everything else is already applied. Windows: Start Menu, Restart LOTUS, or <code>Restart-Service LOTUS</code> in an Administrator shell. Linux: <code>systemctl restart lotus</code>. The admin page is unavailable for a moment.</span>
+  </div>
 
   <section id="dash" data-page="dashboard" hidden>
     <div class="toolbar">
@@ -75,7 +83,7 @@
       <thead><tr><th>Name</th><th>Type</th><th>Aliases</th><th>Web directory</th><th>Index</th><th>TLS</th><th>Actions</th></tr></thead>
       <tbody id="site-rows"></tbody>
     </table>
-    <p class="hint">Sites made here or with <code>lotus site add</code> can be changed here. A site written by hand, or in <code>main.conf</code>, is shown on the Dashboard and stays as you wrote it.</p>
+    <p class="hint">Sites made here or with <code>lotus site add</code> can be changed here. A site written by hand, or in the main configuration file, is shown on the Dashboard and stays as you wrote it.</p>
 
     <form id="site-form" class="card form" hidden>
       <h2 id="site-form-title">Add a site</h2>
@@ -103,7 +111,7 @@
         <input id="f-index" type="text" maxlength="500" value="index.html" spellcheck="false">
       </div>
       <div id="f-php-wrap" hidden>
-        <label for="f-php">PHP backend <span class="muted">(a php_backend of main.conf)</span></label>
+        <label for="f-php">PHP backend <span class="muted">(a php_backend of the configuration)</span></label>
         <select id="f-php"></select>
       </div>
       <div id="f-proxy-wrap" hidden>
@@ -147,6 +155,54 @@
       <div class="actions">
         <button id="site-save" class="btn" type="submit">Save and reload</button>
         <button id="site-cancel" class="btn btn-quiet" type="button">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="settingspage" data-page="settings" hidden>
+    <div class="toolbar"><h1>Settings</h1></div>
+    <p class="hint">The server's own settings. Each box is checked before it is saved, and the whole configuration is checked as well; a change that is refused is undone. Empty fields use the default shown in grey. Some settings need a restart of the service: they are saved and the rest is applied now, and a notice stays at the top until the service restarts.</p>
+    <div id="set-cards"></div>
+  </section>
+
+  <section id="listenerspage" data-page="listeners" hidden>
+    <div class="toolbar">
+      <h1>Listeners</h1>
+      <span class="spacer"></span>
+      <button id="lis-add" class="btn" type="button">Add listener</button>
+    </div>
+    <table class="table">
+      <thead><tr><th>Name</th><th>Address</th><th>Secure</th><th>HTTP/3</th><th>Sites</th><th>Made</th><th>Actions</th></tr></thead>
+      <tbody id="lis-rows"></tbody>
+    </table>
+    <p class="hint">A listener is a place where the server accepts connections. A change is applied at once, without a restart: a new listener starts answering, a removed one lets the requests that are running finish. A site that has no listeners chosen is on every listener. The admin and metrics addresses are set in the configuration file and need a restart.</p>
+
+    <form id="lis-form" class="card form" hidden autocomplete="off">
+      <h2 id="lis-form-title">Add a listener</h2>
+      <label for="li-name">Name <span class="muted">(sites pick it by this name)</span></label>
+      <input id="li-name" type="text" required maxlength="64" spellcheck="false" autocapitalize="off" placeholder="web">
+      <div class="grid2">
+        <div><label for="li-host">Listen on</label>
+          <select id="li-host">
+            <option value="127.0.0.1">This computer only (127.0.0.1)</option>
+            <option value="0.0.0.0">Every network address, IPv4 (0.0.0.0)</option>
+            <option value="[::]">Every network address, IPv4 and IPv6 ([::])</option>
+            <option value="custom">A specific address...</option>
+          </select></div>
+        <div><label for="li-port">Port</label>
+          <input id="li-port" type="number" min="1" max="65535" required value="80"></div>
+      </div>
+      <div id="li-custom-wrap" hidden>
+        <label for="li-custom">Address</label>
+        <input id="li-custom" type="text" maxlength="100" spellcheck="false" placeholder="192.168.1.10 or [2001:db8::1]">
+      </div>
+      <label class="check"><input id="li-https" type="checkbox"> Secure (HTTPS) <span class="muted">(sites on it need a certificate: TLS manual or automatic)</span></label>
+      <label class="check" id="li-http3-wrap"><input id="li-http3" type="checkbox"> Also serve HTTP/3 <span class="muted">(UDP on the same port number)</span></label>
+      <p class="hint" id="li-hint">Ports below 1024 need the right to open them: the Windows service has it, on Linux the service unit grants it.</p>
+      <div id="lis-errors" class="error" role="alert" hidden></div>
+      <div class="actions">
+        <button id="lis-save" class="btn" type="submit">Save and apply</button>
+        <button id="lis-cancel" class="btn btn-quiet" type="button">Cancel</button>
       </div>
     </form>
   </section>
@@ -293,7 +349,7 @@
       <thead><tr><th>Name</th><th>php-cgi program</th><th>Processes</th><th>Replace after</th><th>Timeout</th><th>Actions</th></tr></thead>
       <tbody id="pool-rows"></tbody>
     </table>
-    <p class="hint">These are kept in <code>sites.d/00-lotus-server.conf</code>. Pools written in <code>main.conf</code> are changed in the Configuration editor.</p>
+    <p class="hint">These are kept in <code>sites.d/00-lotus-server.conf</code>. Pools written in the main configuration file are changed in that file on the server, not here.</p>
 
     <form id="pool-form" class="card form" hidden>
       <h2 id="pool-form-title">Add a pool</h2>
@@ -353,7 +409,7 @@
       <h1>Configuration</h1>
       <span class="spacer"></span>
     </div>
-    <p class="notice">This edits the real files. Whoever can save here can change what the server serves, runs and reads, so keep admin accounts to people you trust. A change is checked as a whole first, and a file with a mistake is never saved. The old text is kept next to the file as <code>.bak</code>.</p>
+    <p class="notice">This edits the site files written by hand. The main configuration is not shown here: listeners, PHP, HTTPS and the server settings have their own pages. Whoever can save here can change what the server serves, runs and reads, so keep admin accounts to people you trust. A change is checked as a whole first, and a file with a mistake is never saved. The old text is kept next to the file as <code>.bak</code>.</p>
     <div class="filters">
       <div>
         <label for="c-file">File</label>
@@ -361,6 +417,7 @@
       </div>
     </div>
     <p id="c-managed" class="hint" hidden>This site is also managed by the Sites page. Keep the first comment line and the layout, or the Sites page will show it as written by hand.</p>
+    <p id="c-empty" class="hint" hidden>There are no site files written by hand. Sites are made on the Sites page, and the other settings have their own pages.</p>
     <textarea id="c-text" class="editor" spellcheck="false" wrap="off" aria-label="Configuration file text"></textarea>
     <div id="c-result" class="error" role="alert" hidden></div>
     <div class="actions">
@@ -412,7 +469,7 @@
     <div class="toolbar"><h1>Server</h1></div>
     <div class="card form">
       <h2>Configuration</h2>
-      <p>Load <code>main.conf</code> and the site files again without stopping the server. Nothing changes if the files have a mistake.</p>
+      <p>Load the configuration files again without stopping the server. Nothing changes if the files have a mistake.</p>
       <button id="server-reload" class="btn" type="button">Reload configuration</button>
     </div>
     <div class="card form" id="https-card" data-admin>

@@ -17,9 +17,11 @@ import (
 // MaxFileSize is the largest configuration file the editor reads or writes.
 const MaxFileSize = 256 << 10
 
-// File is a configuration file the editor may open: the main file, or a .conf file of the sites.d folder.
+// File is a configuration file the editor may open: a .conf file of the sites.d folder. The main file and the managed
+// server file are never offered: what they hold (listeners, PHP programs, the admin and metrics settings, limits) is
+// changed on the pages made for it, which check each value, and not as free text.
 type File struct {
-	Name    string `json:"name"` // "main.conf" or "sites.d/example.com.conf"
+	Name    string `json:"name"` // "sites.d/example.com.conf"
 	Size    int64  `json:"size"`
 	Managed bool   `json:"managed"` // made by "lotus site" or the Sites page, and still in its layout
 }
@@ -35,37 +37,30 @@ var (
 	ErrBadContent = errors.New("the text must be UTF-8 and may not contain a NUL character")
 )
 
-// path maps an editor name to a path, and refuses anything else. Only the main file and files directly in
-// sites.d can be named, so no path, drive or ".." gets through.
+// isServerFile reports whether a file name in sites.d is the managed server file. File names are not case-sensitive
+// on Windows, so the comparison is not either.
+func isServerFile(base string) bool { return strings.EqualFold(base, ServerFile+".conf") }
+
+// path maps an editor name to a path, and refuses anything else. Only files directly in sites.d can be named, so no
+// path, drive or ".." gets through; the main file and the managed server file are refused (see File).
 func (s *Store) path(name string) (string, error) {
-	if name == filepath.Base(s.Config) {
-		return s.Config, nil
-	}
-	if rest, ok := strings.CutPrefix(name, "sites.d/"); ok && siteFileRe.MatchString(rest) {
+	if rest, ok := strings.CutPrefix(name, "sites.d/"); ok && siteFileRe.MatchString(rest) && !isServerFile(rest) {
 		return filepath.Join(s.Dir(), rest), nil
 	}
 	return "", ErrBadName
 }
 
-// Files lists what the editor can open: the main file first, then the site files by name.
+// Files lists what the editor can open: the site files by name.
 func (s *Store) Files() ([]File, error) {
 	var out []File
-	fi, err := os.Stat(s.Config)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, File{Name: filepath.Base(s.Config), Size: fi.Size()})
 	entries, err := s.List()
 	if err != nil {
 		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].File < entries[j].File })
-	if st, err := os.Stat(s.File(ServerFile)); err == nil { // the server settings file is not a site, but it can be edited
-		out = append(out, File{Name: "sites.d/" + ServerFile + ".conf", Size: st.Size()})
-	}
 	for _, e := range entries {
 		base := filepath.Base(e.File)
-		if !siteFileRe.MatchString(base) {
+		if !siteFileRe.MatchString(base) || isServerFile(base) {
 			continue
 		}
 		size := int64(0)

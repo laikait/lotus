@@ -38,9 +38,32 @@ The panel can get PHP itself, so a machine needs no XAMPP: **Install** downloads
 Both write one managed file, `sites.d/00-lotus-server.conf` (the `00` loads it first), made the same way as a site file: a marker line, a `# spec: {JSON}` line and text that must equal what the program renders from the JSON. A hand-edited server file is shown read-only and left alone. It is not listed on the Sites page; the Configuration editor can open it. Every save is checked as a whole configuration, written through a temporary file, loaded, and put back if refused, like a site change.
 
 - **PHP pools (PHP page).** Add, edit and delete a `php_backend` that LOTUS starts php-cgi processes for: name, program (a full path such as `C:/xampp/php/php-cgi.exe`, or a bare name found in PATH), processes (1 to 64), replace a process after N requests (0 = never), timeout (1 to 600 s), optional php.ini path. A pool a site uses can't be deleted (the whole-configuration check says which site). Pools written in `main.conf` are listed with their live state but changed in the Configuration editor. **Restart** (`POST /v1/php/{name}/restart`) replaces every process of a running pool: an idle process is stopped and started again at once, a busy one finishes its request first (`phpproc.Pool.RecycleAll`); requests wait for a free process meanwhile, up to the pool timeout. A changed pool is replaced by the reload itself.
-- **HTTPS wizard (Server page).** Contact e-mail, HTTPS address (default `0.0.0.0:443`), an optional plain-HTTP listener on `0.0.0.0:80` (for the HTTP-01 check) and "use the test certificate authority first". It writes the listeners `lotus-https` / `lotus-http` and `tls { acme { email, ca } }`. **Listeners and ACME settings cannot change while the server runs**, so the reload says "need a restart": the wizard then keeps the file and tells the person to restart the service (the admin has no restart; see Server). Any other refusal puts the file back. Remove undoes it the same way. Not offered when `main.conf` already has an ACME block.
+- **HTTPS wizard (Server page).** Contact e-mail, HTTPS address (default `0.0.0.0:443`), an optional plain-HTTP listener on `0.0.0.0:80` (for the HTTP-01 check) and "use the test certificate authority first". It writes the listeners `lotus-https` / `lotus-http` and `tls { acme { email, ca } }`. The listeners are applied by the reload itself (see Listeners below). **How certificates are obtained (the ACME block) cannot change while the server runs**, so the reload may say "need a restart": the wizard then keeps the file and tells the person to restart the service (the admin has no restart; see Server). Any other refusal puts the file back. Remove undoes it the same way. Not offered when `main.conf` already has an ACME block.
 - **A site with TLS off is attached to every listener by default**, and the configuration refuses a TLS-off site on an HTTPS listener. So before (or after) the wizard, limit such a site to the plain listener (Sites > Advanced > Listeners, for example `http`), or set its TLS to Automatic. The refusal names the site.
 - The wizard cannot check DNS or the firewall; the page lists what is still needed (DNS pointing here, ports 80 and 443 open, TLS Automatic on the sites).
+
+## Listeners (Listeners page)
+
+A listener is a place where the server accepts connections: a name, an address (`host:port`), TLS on or off, and HTTP/3 (UDP on the same port number, TLS only). The page lists every listener of the configuration files with the sites that are on it, and adds, edits and deletes the ones made here, like LiteSpeed's Listeners page. The address is chosen as *this computer only* (`127.0.0.1`), *every IPv4 address* (`0.0.0.0`), *every IPv4 and IPv6 address* (`[::]`) or a specific address, plus a port. Ticking Secure moves the port from 80 to 443 while it is still one of the two, and shows the HTTP/3 box.
+
+- **Applied at once, without a restart.** A change is written to the managed server file (`sites.d/00-lotus-server.conf`, the same file as the PHP pools; `ServerSpec.Listeners`) and loaded by a reload. `Server.Reload` binds a new listener before it publishes the new configuration, so a port that is in use fails the reload and the file is put back (the page shows the reason). A removed listener stops accepting at once and finishes the requests that are running (up to 30 s). A changed listener is a new one on the new address followed by the removal of the old one; when it needs the same port (for example HTTP turned into HTTPS on 443, or a rename) the old one is closed first, a gap of a moment, and if the new one can't be bound the old one is bound again. See `internal/server/listeners.go`.
+- **Still needs a restart:** the `admin` and `metrics` addresses (changing the address you are using to read this page would cut the page off), server-wide limits and timeouts, `tls min_version`. These no longer make a reload fail: see the Settings section.
+- **Who may change what.** Listeners made here (`source: managed`) are edited and deleted here. A listener written in `main.conf` or another file (`source: config`) is shown read-only; it is changed in that file on the server. The two the HTTPS wizard makes, `lotus-https` and `lotus-http` (`source: https`), are changed on the Server page. The last listener of the server can't be deleted.
+- **Sites.** A site with no `listeners` chosen is on every listener, so a new listener picks it up; a TLS-off site on an HTTPS listener is refused by the whole-configuration check, and the page shows the message naming the site. The site-to-listener choice is made on the Sites form (Advanced > Listeners); the Listeners page shows the result.
+- **Command line:** `lotus listener add [--https] [--http3] [--if-busy ADDRESS] NAME ADDRESS`, `lotus listener list`, `lotus listener remove NAME`; the same code and checks. `--if-busy` uses the second address when something else already holds the first (the installer's `127.0.0.1:80`, then `127.0.0.1:8080`).
+- **The default port.** There is no built-in default: `address` is required. The Windows installer makes the first listener with port 80, or 8080 when another program holds 80 (XAMPP's Apache, IIS), and `127.0.0.1` unless the wizard's box "Let other computers on the network connect" is ticked. The examples and the README use `127.0.0.1:8080` because a port above 1023 needs no privilege on Unix and rarely clashes with another server.
+
+## Settings (Settings page, admin role)
+
+The server's own settings, as typed forms instead of a raw `main.conf` editor. The Configuration page no longer lists or opens `main.conf` or the managed server file (`GET/PUT /v1/config/file?name=main.conf` answers 404): anyone who can write the main file can write a `php_backend` `command`, a program run as the service account (SYSTEM on Windows). It still edits the hand-written files in `sites.d`.
+
+- **Groups.** `limits` (connections, header and body sizes, timeouts), `runtime` (max procs, memory limit), `trusted_proxies`, `tls` (minimum version), `compression`, `admin` (address, session lifetime, allowed networks, certificate), `metrics` (address, path, bearer token). Each is written to the managed server file `sites.d/00-lotus-server.conf` (`SettingsSpec` in `internal/sitefile/settings.go`, merged with the PHP pools, listeners and HTTPS wizard; the `tls` block is rendered once, with the ACME block inside it). Every field is checked before it is written (ranges, durations 1 s to 24 h, sizes, CIDR lists, certificate and key together, token characters), then the whole configuration is checked, and the file is put back if refused.
+- **Three states per group.** *set here* (editable; Reset removes it), *in a configuration file* (a single-card directive can exist only once in the whole configuration, so a group written in `main.conf` or a hand-written file is shown read-only with its effective values; change it in that file), *default* (blank fields use the defaults shown in grey). The source is found by walking the loaded configuration, so it follows includes.
+- **Restart notice.** `Server.Reload` applies what it can and keeps the running value of what it can't: limits and timeouts, `tls min_version`, the admin and metrics listeners, the control socket and ACME. `Server.PendingRestart(cfg)` lists those, the control protocol's `Status.restart_required` and `ReloadResult.restart_required` carry the list, and the panel shows a notice on every page until the service restarts (it survives a page reload and a new sign-in). There is no Restart button on purpose. `runtime`, `trusted_proxies` and `compression` apply live.
+- **Secrets.** The metrics bearer token is never sent back by the API (`token_set` only); leaving it empty keeps it, `clear_token` removes it.
+- **API.** `GET /v1/settings`; `PUT /v1/settings/{group}`; `DELETE /v1/settings/{group}` (the `admin` group can't be reset from the panel it serves). A group set in a file answers 409.
+- **Residual risk.** A hand-written file in `sites.d` can still hold any block, including server-level ones, and the Configuration editor edits those. Turning that editor off is a possible follow-up.
+- **Installer.** A new install's `main.conf` holds only the include line; `lotus admin enable` and `lotus site add localhost --security-headers basic` make the admin settings and the sample site (see [the installer](../windows-installer.md)). Taking over an older `main.conf` automatically is not built.
 
 ## Earlier versions (Configuration page, admin role)
 
@@ -109,7 +132,7 @@ server {
 ```
 
 - A listener that is not on a loopback address is refused at validation unless `certificate` and `certificate_key` are set (the two go together).
-- A change to the `admin` block is not applied by a reload; restart the server (the reload says so).
+- A change to the `admin` block is not applied by a reload; the rest of the change is, and the panel shows a restart notice until the service restarts.
 - The directive pages are in `docs/configuration/directives/` (generated).
 
 ## Accounts
@@ -159,6 +182,9 @@ The password is asked twice without echo; `--password-stdin` and `--password-fil
 | `PUT /v1/php-pools/{name}` `{command, processes, max_requests, php_ini, timeout}` | admin | add or replace; `{ok, generation}`; 422 for a bad value or an invalid configuration; 409 if the file was changed by hand |
 | `DELETE /v1/php-pools/{name}` | admin | `{ok, generation}`; 404 if it is not in the server file; 422 if a site uses it |
 | `POST /v1/php/{name}/restart` | admin | `{ok}`; 404 if no such pool runs |
+| `GET /v1/listeners` | any | `{listeners: [{name, address, https, http3, source}], editable, files_valid}`; `source` is `managed`, `https` (the wizard's) or `config` (written by hand) |
+| `PUT /v1/listeners/{name}` `{address, https, http3}` | admin | add, or change a managed one; `{ok, generation}`; 422 for a bad value, a port in use or an invalid configuration (the change is undone); 409 for a listener of the wizard or of a configuration file |
+| `DELETE /v1/listeners/{name}` | admin | `{ok, generation}`; 409 for the last listener, a wizard's or a configuration file's |
 | `GET /v1/https` | admin | `{spec, editable, listeners, acme, acme_email, files_valid, staging_ca}` |
 | `PUT /v1/https` `{email, https, http, staging}` | admin | `{ok, generation}` or `{ok, restart_required, message}`; 422 as above |
 | `DELETE /v1/https` | admin | as above; 404 if the wizard has not set it up |
@@ -175,10 +201,13 @@ The password is asked twice without echo; `--password-stdin` and `--password-fil
 | `GET /v1/logs` | admin | `[{id, name}]` |
 | `GET /v1/logs/{id}?lines=200&filter=text` | admin | `{lines, size}` (404 for an id that is not listed) |
 | `GET /v1/config/files` | admin | `{files: [{name, size, managed}], max_size}` |
-| `GET /v1/config/file?name=main.conf` | admin | `{name, content}` |
+| `GET /v1/settings` | admin | `{valid, editable, groups, restart_groups, sources, managed, effective, defaults, token_set}` |
+| `PUT /v1/settings/{group}` `{...}` | admin | `{ok, generation, restart_required, restart_items}`; 422 for a bad value or an invalid configuration (undone); 409 for a group written in a configuration file |
+| `DELETE /v1/settings/{group}` | admin | back to the defaults; 404 if not set here; 409 for `admin` |
+| `GET /v1/config/file?name=sites.d/x.conf` | admin | `{name, content}`; `main.conf` and the server file answer 404 |
 | `POST /v1/config/validate` `{name, content}` | admin | `{ok, diagnostics}` or 422 with the problems; nothing is kept |
 | `PUT /v1/config/file` `{name, content}` | admin | `{ok, generation}`, or 422 with the problems (nothing saved) |
 
 ## Not covered by tests
 
-The unit tests and a run of the real program (sign in, status, reload, CSRF refusal, adding a site and seeing it served, a refused edit, deleting it) are done. The page itself has not been opened in a browser by anyone yet, and HTTPS mode has no test run.
+The unit tests and a run of the real program (sign in, status, reload, CSRF refusal, adding a site and seeing it served, a refused edit, deleting it) are done. Most pages were opened in a browser on 2026-12-01. The Listeners page was checked on a throwaway instance (add, a refused change, delete, all applied live); the installer's new wizard page and `lotus listener add` at install time were compiled and rehearsed from the command line but not run through the installer. HTTPS mode on the admin listener and a real certificate authority have no test run.

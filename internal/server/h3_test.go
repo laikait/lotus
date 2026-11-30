@@ -362,10 +362,57 @@ func TestHTTP3SurvivesAReload(t *testing.T) {
 	if _, body, err := h3Get(t, c, "/"); err != nil || strings.TrimSpace(body) != "reloaded" {
 		t.Errorf("after the reload: %q %v", body, err)
 	}
-	// Turning HTTP/3 on or off needs a restart.
-	cfg3, _ := h3Config(t, func(c *model.Config) { c.Listeners[0].HTTP3 = false })
-	if err := h.srv.Reload(cfg3); err == nil || !strings.Contains(err.Error(), "restart") {
-		t.Errorf("err = %v", err)
+}
+
+// HTTP/3 is switched on and off by a reload (the listener is replaced by one that has, or has not, the UDP side).
+func TestReloadTurnsHTTP3OffAndOn(t *testing.T) {
+	cfg, cert := h3Config(t)
+	h := start(t, cfg)
+	if _, _, err := h3Get(t, h3Client(t, h, cert), "/"); err != nil {
+		t.Fatal(err)
+	}
+	next := func(on bool) *model.Config {
+		c, _ := h3Config(t, func(c *model.Config) { c.Listeners[0].HTTP3 = on })
+		c.Sites[0].Certificate, c.Sites[0].CertificateKey = cert.certPath, cert.keyPath
+		c.Sites[0].Root = cfg.Sites[0].Root
+		c.Sites[0].Routes = []model.Route{{Kind: model.RoutePrefix, Path: "/", Root: cfg.Sites[0].Root, Index: cfg.Sites[0].Index,
+			MaxRequestBody: model.DefaultMaxRequestBody, Actions: ret(200, "tcp")}}
+		return c
+	}
+	tcpGet := func() string {
+		req, _ := http.NewRequest("GET", "https://"+h.addr("https")+"/", nil)
+		req.Host = "h3.test"
+		resp, err := httpsClient(t, "h3.test", cert).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return strings.TrimSpace(string(b))
+	}
+
+	if err := h.srv.Reload(next(false)); err != nil {
+		t.Fatalf("turning HTTP/3 off is a reload now: %v", err)
+	}
+	if got := tcpGet(); got != "tcp" {
+		t.Errorf("over TCP after turning HTTP/3 off: %q", got)
+	}
+	off := h3Client(t, h, cert)
+	off.Timeout = 500 * time.Millisecond // nothing answers: don't wait for the long default
+	if _, _, err := h3Get(t, off, "/"); err == nil {
+		t.Error("HTTP/3 still answers after it was turned off")
+	}
+
+	if err := h.srv.Reload(next(true)); err != nil {
+		t.Fatalf("turning HTTP/3 on: %v", err)
+	}
+	if _, body, err := h3Get(t, h3Client(t, h, cert), "/"); err != nil || strings.TrimSpace(body) != "tcp" {
+		t.Errorf("over HTTP/3 after turning it on: %q %v", body, err)
+	}
+	select {
+	case err := <-h.srv.Errors():
+		t.Errorf("a failure was reported: %v", err)
+	default:
 	}
 }
 

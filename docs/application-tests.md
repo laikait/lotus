@@ -48,6 +48,6 @@ All five pass on Ubuntu 24.04 (WSL 2) with PHP 8.3.6 (`php-cgi`, NTS), MariaDB 1
 - **Drush on Linux (a test bug).** `vendor/drush/drush/drush` is a shell script on Linux, so `php` printed it and exited 0 without installing. The test now runs `drush.php` and fails if no `settings.php` appears.
 - **The SQLite path (a test bug).** `--db-url=sqlite://sites/default/files/.ht.sqlite` made Drush read `sites` as a host, so the database was created in `web/default/files/`, and the check that `/sites/default/files/.ht.sqlite` is refused tested a file that did not exist. The URL is now `sqlite://localhost/sites/default/files/.ht.sqlite`. A cache made before this change keeps the old install: delete `drupal-project/web/sites/default/settings.php`, `web/sites/default/files` and `web/default` to install again.
 
-`TestLaravelOverPHPFPM` (PHP-FPM 8.3 on a Unix socket, `fastcgi_pass "unix:..."`) passed on the same machine on 2026-12-01 with no change to LOTUS needed. It has not run in CI yet (`php-fpm` was added to the `apps` job afterwards).
+`TestLaravelOverPHPFPM` (PHP-FPM 8.3 on a Unix socket, `fastcgi_pass "unix:..."`) passed on the same machine on 2026-12-01 with no change to LOTUS needed. It also passes in the `apps` CI job (`php-fpm` from apt).
 
 The Linux binaries were cross-compiled on Windows and run in WSL; Go was not installed there, so a stand-in `go` script handed the prebuilt server to the test.

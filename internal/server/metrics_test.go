@@ -357,10 +357,17 @@ func TestMetricsReloadCountersAndGeneration(t *testing.T) {
 		t.Errorf("request count %v before a reload and %v after", a, b)
 	}
 
-	// The metrics listener itself can't change in a reload.
+	// The metrics listener itself can't change in a reload: the reload goes on without it, the old path keeps being
+	// served, and the change is pending until the restart.
 	moved := withMetrics(baseConfig(siteConf("a.test", root, "http")), func(m *model.Metrics) { m.Path = "/other" })
-	if err := h.srv.Reload(moved); err == nil || !strings.Contains(err.Error(), "metrics") {
+	if err := h.srv.Reload(moved); err != nil {
 		t.Errorf("err = %v", err)
+	}
+	if p := h.srv.PendingRestart(moved); len(p) != 1 || !strings.Contains(p[0], "metrics") {
+		t.Errorf("pending = %v", p)
+	}
+	if fams, resp := scrape(t, h, nil); fams == nil {
+		t.Errorf("the metrics path changed while running: %d", resp.StatusCode)
 	}
 }
 

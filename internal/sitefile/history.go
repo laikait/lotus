@@ -39,10 +39,20 @@ func (s *Store) folder(name string) (string, error) {
 	return filepath.Join(s.HistoryDir(), strings.ReplaceAll(name, "/", "__")), nil
 }
 
+// snapshotFolder is folder for Snapshot: it also takes the managed server file. The editor never opens that file, so
+// History and ReadVersion refuse its name (the versions can hold the admin and metrics settings), but its earlier
+// texts are still kept on disk, so that a bad settings change can be put back by hand.
+func (s *Store) snapshotFolder(name string) (string, error) {
+	if name == SiteFileName(ServerFile) {
+		return filepath.Join(s.HistoryDir(), strings.ReplaceAll(name, "/", "__")), nil
+	}
+	return s.folder(name)
+}
+
 // Snapshot keeps old (the text a file had before a change made by who) as a version. Nothing is kept for an empty
 // text or for a text equal to the newest version. The oldest versions beyond HistoryKeep are removed.
 func (s *Store) Snapshot(name string, old []byte, who string) error {
-	dir, err := s.folder(name)
+	dir, err := s.snapshotFolder(name)
 	if err != nil {
 		return err
 	}
@@ -50,7 +60,7 @@ func (s *Store) Snapshot(name string, old []byte, who string) error {
 		return nil
 	}
 	who = cleanWho(who)
-	if list, _ := s.History(name); len(list) > 0 {
+	if list, _ := listVersions(dir); len(list) > 0 {
 		if prev, err := os.ReadFile(filepath.Join(dir, list[0].ID+".conf")); err == nil && bytes.Equal(prev, old) {
 			return nil
 		}
@@ -70,7 +80,7 @@ func (s *Store) Snapshot(name string, old []byte, who string) error {
 	if err := atomicWrite(file, old); err != nil {
 		return err
 	}
-	if list, err := s.History(name); err == nil {
+	if list, err := listVersions(dir); err == nil {
 		for _, v := range list[min(len(list), HistoryKeep):] {
 			_ = os.Remove(filepath.Join(dir, v.ID+".conf"))
 		}
@@ -101,6 +111,11 @@ func (s *Store) History(name string) ([]Version, error) {
 	if err != nil {
 		return nil, err
 	}
+	return listVersions(dir)
+}
+
+// listVersions lists the versions in one history folder, newest first.
+func listVersions(dir string) ([]Version, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Version{}, nil

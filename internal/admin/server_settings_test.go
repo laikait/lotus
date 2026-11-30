@@ -2,6 +2,7 @@ package admin
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -85,12 +86,14 @@ func TestHTTPSWizard(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"acme":false`) || !strings.Contains(rec.Body.String(), `"spec":null`) {
 		t.Fatalf("status before: %d %s", rec.Code, rec.Body)
 	}
-	// The server says the listener change needs a restart: the file is kept, and the answer says so.
-	e.backend.reloadErr = control.NewError(control.CodeConfigInvalid, "the new configuration changes settings that need a restart; the running configuration was kept:\n  - the number of listeners changed (1 to 3)", nil)
+	// The server applies what it can and says that how certificates are obtained needs a restart: the file is kept,
+	// and the answer says so.
+	e.backend.pending = []string{"acme settings changed (CA, account, storage or ports)"}
 	rec = e.do("PUT", "/v1/https", body, csrf, cookie)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"restart_required":true`) {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"restart_required":true`) || !strings.Contains(rec.Body.String(), "acme settings changed") {
 		t.Fatalf("save: %d %s", rec.Code, rec.Body)
 	}
+	e.backend.pending = nil
 	if _, err := os.Stat(e.srv.opts.Sites.File(sitefile.ServerFile)); err != nil {
 		t.Errorf("the file should stay when only a restart is needed: %v", err)
 	}
@@ -160,5 +163,143 @@ func TestDefaultPHPPoolIsChosenAndOffered(t *testing.T) {
 	}
 	if rec := e.do("GET", "/v1/php-pools", "", "", cookie); !strings.Contains(rec.Body.String(), `"default":"one"`) {
 		t.Errorf("after delete: %s", rec.Body)
+	}
+}
+
+func TestListenersAddEditAndDelete(t *testing.T) {
+	e, _, cookie, csrf := siteEnv(t)
+
+	// The list has the listener of main.conf, which is shown but not changed here.
+	rec := e.do("GET", "/v1/listeners", "", "", cookie)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"http"`) || !strings.Contains(rec.Body.String(), `"source":"config"`) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if rec = e.do("PUT", "/v1/listeners/http", `{"address":"127.0.0.1:9000"}`, csrf, cookie); rec.Code != 409 {
+		t.Errorf("changing a main.conf listener: %d %s", rec.Code, rec.Body)
+	}
+	if rec = e.do("DELETE", "/v1/listeners/http", "", csrf, cookie); rec.Code != 409 {
+		t.Errorf("deleting a main.conf listener: %d %s", rec.Code, rec.Body)
+	}
+
+	// Add one: it is written to the managed file and loaded by a reload.
+	before := e.backend.reloads
+	rec = e.do("PUT", "/v1/listeners/web", `{"address":"0.0.0.0:8081"}`, csrf, cookie)
+	if rec.Code != 200 || e.backend.reloads != before+1 {
+		t.Fatalf("add: %d %s (reloads %d -> %d)", rec.Code, rec.Body, before, e.backend.reloads)
+	}
+	text, _ := os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile))
+	if !strings.Contains(string(text), "listen \"web\" {\n    address \"0.0.0.0:8081\"\n}") {
+		t.Errorf("file:\n%s", text)
+	}
+	rec = e.do("GET", "/v1/listeners", "", "", cookie)
+	if !strings.Contains(rec.Body.String(), `"name":"web","address":"0.0.0.0:8081","https":false,"http3":false,"source":"managed"`) {
+		t.Errorf("list: %s", rec.Body)
+	}
+
+	// Change it (the same URL), now with HTTPS and HTTP/3.
+	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"[::]:8443","https":true,"http3":true}`, csrf, cookie); rec.Code != 422 {
+		// A tls-off site (the one in main.conf) would be on an https listener: the whole-configuration check says no.
+		t.Logf("change to https: %d %s", rec.Code, rec.Body)
+	}
+	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"127.0.0.1:8082"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("edit: %d %s", rec.Code, rec.Body)
+	}
+	if text, _ = os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile)); !strings.Contains(string(text), "127.0.0.1:8082") || strings.Contains(string(text), "8081") {
+		t.Errorf("file after the edit:\n%s", text)
+	}
+
+	// Bad values are refused with the reason, and nothing is written.
+	for _, body := range []string{`{"address":"nonsense"}`, `{"address":"127.0.0.1:0"}`, `{"address":"127.0.0.1:99999"}`, `{"address":""}`} {
+		if rec = e.do("PUT", "/v1/listeners/other", body, csrf, cookie); rec.Code != 422 {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec = e.do("PUT", "/v1/listeners/bad%20name", `{"address":"127.0.0.1:9100"}`, csrf, cookie); rec.Code != 422 {
+		t.Errorf("a bad name: %d", rec.Code)
+	}
+
+	// A reload the server refuses (a port in use) undoes the change.
+	e.backend.reloadErr = control.NewError(control.CodeConfigInvalid, "listener \"busy\": address already in use", nil)
+	if rec = e.do("PUT", "/v1/listeners/busy", `{"address":"127.0.0.1:9200"}`, csrf, cookie); rec.Code != 422 || !strings.Contains(rec.Body.String(), "undone") {
+		t.Errorf("refused reload: %d %s", rec.Code, rec.Body)
+	}
+	if text, _ = os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile)); strings.Contains(string(text), "busy") {
+		t.Errorf("the change was not undone:\n%s", text)
+	}
+	e.backend.reloadErr = nil
+
+	// Delete it; the file goes away with its last setting.
+	if rec = e.do("DELETE", "/v1/listeners/web", "", csrf, cookie); rec.Code != 200 {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(e.srv.opts.Sites.File(sitefile.ServerFile)); err == nil {
+		t.Error("the empty server file was left")
+	}
+	if rec = e.do("DELETE", "/v1/listeners/web", "", csrf, cookie); rec.Code != 409 && rec.Code != 404 {
+		t.Errorf("delete twice: %d", rec.Code)
+	}
+
+	// A viewer reads the list but changes nothing.
+	vcookie, vcsrf := e.signIn("vic", "another long secret")
+	if rec = e.do("GET", "/v1/listeners", "", "", vcookie); rec.Code != 200 {
+		t.Errorf("viewer list: %d", rec.Code)
+	}
+	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"127.0.0.1:9300"}`, vcsrf, vcookie); rec.Code != 403 {
+		t.Errorf("viewer add: %d", rec.Code)
+	}
+}
+
+func TestTheLastListenerStaysAndTheWizardsAreItsOwn(t *testing.T) {
+	e, _, cookie, csrf := siteEnv(t)
+
+	// The only listener is in main.conf, so there is nothing to delete here; with a managed one next to it, the managed
+	// one can go (main.conf still has one).
+	e.do("PUT", "/v1/listeners/web", `{"address":"127.0.0.1:9400"}`, csrf, cookie)
+	if rec := e.do("DELETE", "/v1/listeners/web", "", csrf, cookie); rec.Code != 200 {
+		t.Errorf("delete a managed one beside main.conf's: %d %s", rec.Code, rec.Body)
+	}
+
+	// The wizard's listeners are changed on the Server page.
+	e.do("PUT", "/v1/listeners/web2", `{"address":"127.0.0.1:9401"}`, csrf, cookie)
+	limited := `{"name":"only.test","template":"static","root":"` + strings.ReplaceAll(t.TempDir(), `\`, "/") + `","listeners":["http"]}`
+	e.do("POST", "/v1/site-files", limited, csrf, cookie)
+	if rec := e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:443"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("wizard: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("PUT", "/v1/listeners/lotus-https", `{"address":"0.0.0.0:8443","https":true}`, csrf, cookie); rec.Code != 409 {
+		t.Errorf("editing the wizard's listener: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("DELETE", "/v1/listeners/lotus-https", "", csrf, cookie); rec.Code != 409 {
+		t.Errorf("deleting the wizard's listener: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/listeners", "", "", cookie); !strings.Contains(rec.Body.String(), `"name":"lotus-https","address":"0.0.0.0:443","https":true,"http3":false,"source":"https"`) {
+		t.Errorf("list: %s", rec.Body)
+	}
+}
+
+// The installer puts the only listener in the managed file (main.conf has none): that one can be changed but not deleted.
+func TestAManagedListenerThatIsTheOnlyOneCannotBeDeleted(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "main.conf")
+	if err := os.WriteFile(cfg, []byte("lotus_config_version 1\n\nserver {\n    include \"sites.d/*.conf\"\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.opts.Sites = &sitefile.Store{Config: cfg}
+	e.h = e.srv.Handler()
+	cookie, csrf := e.signIn("ada", "correct horse battery")
+
+	if rec := e.do("PUT", "/v1/listeners/http", `{"address":"127.0.0.1:80"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("PUT", "/v1/listeners/http", `{"address":"0.0.0.0:80"}`, csrf, cookie); rec.Code != 200 {
+		t.Errorf("change the only listener: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("DELETE", "/v1/listeners/http", "", csrf, cookie)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "at least one listener") {
+		t.Errorf("delete the only listener: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := os.Stat(e.srv.opts.Sites.File(sitefile.ServerFile)); err != nil {
+		t.Errorf("the file went away: %v", err)
 	}
 }

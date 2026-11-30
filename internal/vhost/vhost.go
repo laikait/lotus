@@ -63,8 +63,13 @@ func Build[T any](entries []Entry[T]) *Table[T] {
 }
 
 // Lookup finds the value for host, which must be normalized (see NormalizeHost).
-// matched is false if the default was used. ok is false only if the table is empty.
+// matched is false if the default was used. ok is false only if the table is empty
+// (or nil: a listener that a reload removed while a connection of it is still open).
 func (t *Table[T]) Lookup(host string) (value T, matched, ok bool) {
+	if t == nil {
+		var zero T
+		return zero, false, false
+	}
 	if v, found := t.exact[host]; found {
 		return v, true, true
 	}

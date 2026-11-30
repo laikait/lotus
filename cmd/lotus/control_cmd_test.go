@@ -189,11 +189,18 @@ func TestControlReload(t *testing.T) {
 		t.Errorf("a refused reload changed the running configuration: %d", code)
 	}
 
-	// A change that needs a restart is refused with the reason.
-	c.write(c.cfgPath, c.configText(freePort(t), pingRoutes))
-	code, _, errOut = c.cli("reload")
-	if code != exitInvalidConfig || !strings.Contains(errOut, "need a restart") {
-		t.Errorf("restart-needed reload: code=%d stderr=%q", code, errOut)
+	// A change that needs a restart (a server-wide limit) is applied as far as it can be: the reload succeeds, says
+	// what waits for a restart, and `lotus status` keeps saying so until the service restarts.
+	c.write(c.cfgPath, strings.Replace(c.configText(c.port, pingRoutes), "server {\n", "server {\n    limits { max_connections 5 }\n", 1))
+	code, out, errOut = c.cli("reload")
+	if code != exitOK || !strings.Contains(out, "restart the service to apply: server-wide limits") {
+		t.Errorf("restart-needed reload: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if code, out, _ := c.cli("status"); code != exitOK || !strings.Contains(out, "restart needed to apply: server-wide limits") {
+		t.Errorf("status after it: %d %q", code, out)
+	}
+	if code, _ := c.get("/ping"); code != 200 {
+		t.Errorf("after the reload: %d", code)
 	}
 
 	// --config loads another file, and the status then shows it.

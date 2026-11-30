@@ -141,18 +141,63 @@ func (c adminCloser) Close() error {
 
 func cmdAdmin(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lotus admin <passwd|users> [options]")
+		fmt.Fprintln(stderr, "usage: lotus admin <enable|passwd|users> [options]")
 		return exitUsage
 	}
 	switch args[0] {
+	case "enable":
+		return cmdAdminEnable(args[1:], stdout, stderr)
 	case "passwd":
 		return cmdAdminPasswd(args[1:], stdout, stderr)
 	case "users":
 		return cmdAdminUsers(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "lotus admin: unknown subcommand %q\n\nsubcommands: passwd, users\n", args[0])
+		fmt.Fprintf(stderr, "lotus admin: unknown subcommand %q\n\nsubcommands: enable, passwd, users\n", args[0])
 		return exitUsage
 	}
+}
+
+// cmdAdminEnable turns the web admin on: it writes the admin settings into the managed server file
+// (sites.d/00-lotus-server.conf), where the Settings page of the admin can change them. The installer runs it, so that
+// the main configuration file holds no admin block.
+func cmdAdminEnable(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("lotus admin enable", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfg := fs.String("config", defaultConfigPath(), "main configuration file")
+	address := fs.String("address", "127.0.0.1:7080", "address of the web admin (host:port); off this computer it needs a certificate, set on the Settings page")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: lotus admin enable [--address HOST:PORT] [--config FILE]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(reorderFlags(args)); err != nil {
+		return exitUsage
+	}
+	if fs.NArg() != 0 {
+		fs.Usage()
+		return exitUsage
+	}
+	store := &sitefile.Store{Config: *cfg}
+	sp, editable, err := store.Server()
+	if err != nil {
+		return reportSiteError(stderr, err)
+	}
+	if !editable {
+		return reportSiteError(stderr, sitefile.ErrServerFileByHand)
+	}
+	if v := store.SettingsView(); v.Source[sitefile.GroupAdmin] != "default" {
+		where := "a configuration file"
+		if v.Source[sitefile.GroupAdmin] == "managed" {
+			where = "the server settings file"
+		}
+		fmt.Fprintf(stderr, "lotus: the web admin is set up already (in %s); change it on the Settings page, or in that file\n", where)
+		return exitUsage
+	}
+	sp.Admin = &sitefile.AdminSpec{Address: *address}
+	if _, err := store.SaveServer(sp); err != nil {
+		return reportSiteError(stderr, err)
+	}
+	fmt.Fprintf(stdout, "web admin enabled on %s\n  settings: %s\nMake an account with: lotus admin passwd <name>\nApply it by restarting the LOTUS service.\n", *address, store.File(sitefile.ServerFile))
+	return exitOK
 }
 
 // usersFileFlags adds --config and --users and returns a function that gives the users file.
