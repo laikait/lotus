@@ -108,6 +108,23 @@ func TestEveryTemplateIsValidAndRoundTrips(t *testing.T) {
 	}
 }
 
+// Drupal makes aggregated CSS/JS and image styles inside its files folder on the first request for them, so a
+// missing file there must reach index.php. The other PHP templates keep a files folder that only denies PHP.
+func TestOnlyDrupalFilesFolderFallsBackToIndex(t *testing.T) {
+	for _, tmpl := range []string{"drupal", "wordpress", "joomla"} {
+		text := render(Normalize(Spec{Name: tmpl + ".test", Root: "/var/www/x", Template: tmpl, PHPBackend: "app"}))
+		i := strings.Index(text, "php_deny true")
+		if i < 0 {
+			t.Fatalf("%s: no php_deny route:\n%s", tmpl, text)
+		}
+		block := text[i:]
+		block = block[:strings.Index(block, "}")]
+		if got := strings.Contains(block, "try_files"); got != (tmpl == "drupal") {
+			t.Errorf("%s: try_files in the files route = %v\n%s", tmpl, got, text)
+		}
+	}
+}
+
 func TestSettingsAreChecked(t *testing.T) {
 	good := Spec{Name: "ok.test", Root: "/srv/ok", Template: "php", PHPBackend: "app"}
 	if err := Validate(Normalize(good)); err != nil {

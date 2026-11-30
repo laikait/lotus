@@ -250,7 +250,13 @@ func render(sp Spec) string {
 	switch {
 	case isPHP(sp.Template):
 		fmt.Fprintf(&b, "\n    route ~ '\\.php(/|$)' {\n        php %q\n    }\n", sp.PHPBackend)
-		fmt.Fprintf(&b, "\n    route ^~ %q {\n        php_deny true\n    }\n", uploadsDir(sp.Template))
+		fmt.Fprintf(&b, "\n    route ^~ %q {\n        php_deny true\n", uploadsDir(sp.Template))
+		if sp.Template == "drupal" {
+			// Drupal makes aggregated CSS/JS and image styles in this folder on the first request for them, so
+			// a file that is not there yet must reach Drupal (Apache's .htaccess and Nginx's @rewrite do the same).
+			b.WriteString("        try_files [ \"{uri}\", \"/index.php?{query}\" ]\n")
+		}
+		b.WriteString("    }\n")
 		b.WriteString("\n    route \"/\" {\n        try_files [ \"{uri}\", \"{uri}/\", \"/index.php?{query}\" ]\n    }\n")
 	case sp.Template == "proxy":
 		fmt.Fprintf(&b, "\n    route \"/\" {\n        proxy %q\n    }\n", UpstreamName(sp.Name))

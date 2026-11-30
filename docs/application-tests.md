@@ -31,4 +31,14 @@ go test ./internal/apptest -run . -v -timeout 30m
 
 ## Results (2026-11-26)
 
-All five pass on Windows with XAMPP's PHP 8.2.12 (ZTS) and MariaDB 10.4: WordPress, Laravel, Symfony (7.x skeleton), Joomla (5.x) and Drupal (10.x). The newest Joomla 6 and Drupal 11 need PHP 8.3 and were not run. Nothing was run on Linux, with PHP-FPM, or in CI.
+All five pass on Windows with XAMPP's PHP 8.2.12 (ZTS) and MariaDB 10.4: WordPress, Laravel, Symfony (7.x skeleton), Joomla (5.x) and Drupal (10.x). The newest Joomla 6 and Drupal 11 need PHP 8.3 and were not run. Nothing was run with PHP-FPM or in CI.
+
+## Results on Linux (2026-12-01)
+
+All five pass on Ubuntu 24.04 (WSL 2) with PHP 8.3.6 (`php-cgi`, NTS), MariaDB 10.11 and Composer 2.7, run as a non-root user. WordPress, Laravel, Symfony and Joomla passed at once. The Linux run found three things, now fixed:
+
+- **Drupal files route (a LOTUS bug).** Drupal makes aggregated CSS/JS and image styles under `sites/default/files/` on the first request for them. The Drupal site template answered 404 for a file that did not exist yet there. The template now falls back to `index.php` for that folder (PHP is still never run from it). The Windows run passed only because the files already existed in the cache; a fresh Drupal install exposes it.
+- **Drush on Linux (a test bug).** `vendor/drush/drush/drush` is a shell script on Linux, so `php` printed it and exited 0 without installing. The test now runs `drush.php` and fails if no `settings.php` appears.
+- **The SQLite path (a test bug).** `--db-url=sqlite://sites/default/files/.ht.sqlite` made Drush read `sites` as a host, so the database was created in `web/default/files/`, and the check that `/sites/default/files/.ht.sqlite` is refused tested a file that did not exist. The URL is now `sqlite://localhost/sites/default/files/.ht.sqlite`. A cache made before this change keeps the old install: delete `drupal-project/web/sites/default/settings.php`, `web/sites/default/files` and `web/default` to install again.
+
+The Linux binaries were cross-compiled on Windows and run in WSL; Go was not installed there, so a stand-in `go` script handed the prebuilt server to the test.

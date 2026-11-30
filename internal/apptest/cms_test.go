@@ -186,8 +186,12 @@ func TestDrupal(t *testing.T) {
 		t.Log("installing Drupal (SQLite, kept in the cache)")
 		_ = os.RemoveAll(filepath.Join(web, "sites", "default", "files"))
 		_ = os.MkdirAll(filepath.Join(web, "sites", "default", "files"), 0o755)
-		h.runPHP(project, "vendor/drush/drush/drush", "site:install", "standard", "--db-url=sqlite://sites/default/files/.ht.sqlite",
+		// drush.php, not the "drush" launcher: on Linux that file is a shell script, and php would print it and exit 0.
+		h.runPHP(project, "vendor/drush/drush/drush.php", "site:install", "standard", "--db-url=sqlite://localhost/sites/default/files/.ht.sqlite", // with "sqlite://sites/..." Drush reads "sites" as a host and the file lands in web/default/files
 			"--account-name=admin", "--account-pass=correct-horse-battery-1", "--site-name=LOTUS Drupal", "--yes")
+		if _, err := os.Stat(filepath.Join(web, "sites", "default", "settings.php")); err != nil {
+			t.Fatalf("drush finished but made no settings.php: %v", err)
+		}
 	}
 
 	base := h.start(sitefile.Spec{Name: "dr.test", Template: "drupal", Root: filepath.ToSlash(web)})
