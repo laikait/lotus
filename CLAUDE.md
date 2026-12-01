@@ -5,6 +5,7 @@ LOTUS is a web server written in Go: module `github.com/laikait/lotus`, binary `
 ## How to work with the owner
 
 - The owner drives the project step by step, usually by saying "go next". Do the recommended next step; don't ask what to do.
+- **Task workflow (owner's rule from 2026-12-02):** before a task, ask Codex for the plan; then write the code; then have Codex review it; if Codex finds a bug, ask Codex for the fix, apply it and review again; when a review finds nothing, show the owner the details (plan, changes, review result, what was and was not tested). The Codex CLI ships with the VS Code ChatGPT extension (`%USERPROFILE%\.vscode\extensions\openai.chatgpt-*\bin\windows-x86_64\codex.exe`, not on PATH); run it as `codex.exe exec --sandbox read-only "PROMPT"` from the repo so it cannot edit files. Send it no personal details.
 - End every substantive reply with a concrete **"Next:"** recommendation.
 - **The owner commits and pushes. Never commit or push.** Give a suggested commit message instead.
 - Use they/them for people whose pronouns are not stated.
