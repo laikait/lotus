@@ -48,7 +48,8 @@ func TestTheInstallersSamplePageIsTheGeneratedOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != WelcomePage(WelcomeInstaller, "", false) {
+	// A Windows checkout may turn the line endings into CRLF; the text is what counts.
+	if strings.ReplaceAll(string(got), "\r\n", "\n") != WelcomePage(WelcomeInstaller, "", false) {
 		t.Error("installer/index.html is out of date: run `go run ./tools/mkwelcome`")
 	}
 }
