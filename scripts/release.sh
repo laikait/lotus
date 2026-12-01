@@ -16,6 +16,17 @@ DATE="$(date -u -d "@$EPOCH" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%
 MODULE=github.com/laikait/lotus
 LDFLAGS="-s -w -X $MODULE/pkg/version.Version=$VERSION -X $MODULE/pkg/version.Commit=$COMMIT -X $MODULE/pkg/version.Date=$DATE"
 PLATFORMS="${PLATFORMS:-linux/amd64 linux/arm64 freebsd/amd64 windows/amd64 darwin/arm64}"
+PLATFORMS="$(echo $PLATFORMS)" # one line, single spaces: the preflight and the build loop read the same list
+
+# The archives for the Unix systems are made with python3 (it sets the file modes: the program must be executable,
+# whatever file system this runs on); check it BEFORE dist/ is emptied.
+need_python=
+for p in $PLATFORMS; do
+  [ "${p%/*}" = windows ] || need_python=yes
+done
+if [ -n "$need_python" ]; then
+  python3 -c "import tarfile, gzip, io, zipfile" >/dev/null 2>&1 || { echo "python3 (with its tarfile, gzip and zipfile modules) is required to make the archives" >&2; exit 1; }
+fi
 
 rm -rf dist
 mkdir -p dist
@@ -32,22 +43,42 @@ for p in $PLATFORMS; do
   if [ "$os" = windows ]; then
     (cd dist && python3 -c "
 import zipfile,os,sys
-n='$name'
+n=sys.argv[1]
 with zipfile.ZipFile(n+'.zip','w',zipfile.ZIP_DEFLATED) as z:
     for r,_,fs in os.walk(n):
         for f in sorted(fs):
             p=os.path.join(r,f); z.write(p,p)
-" 2>/dev/null || zip -qr "$name.zip" "$name")
+" "$name" 2>/dev/null || zip -qr "$name.zip" "$name")
   else
-    tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH" -C dist -czf "dist/$name.tar.gz" "$name" 2>/dev/null \
-      || tar -C dist -czf "dist/$name.tar.gz" "$name"
+    # The program must be executable (0755) and the rest plain files (0644) whatever the build machine's file system
+    # says: on Windows a file has no execute bit, and the plain tar of such a file would give 0644.
+    (cd dist && EPOCH="$EPOCH" python3 -c "
+import tarfile,os,gzip,io,sys
+n=sys.argv[1]
+epoch=int(os.environ['EPOCH'])
+def meta(ti):
+    ti.uid=ti.gid=0; ti.uname=ti.gname=''; ti.mtime=epoch
+    ti.mode=0o755 if (ti.isdir() or ti.name==n+'/lotus') else 0o644
+    return ti
+names=[n]
+for r,ds,fs in os.walk(n):
+    ds.sort()
+    names+=[os.path.join(r,d) for d in ds]+[os.path.join(r,f) for f in sorted(fs)]
+raw=io.BytesIO()
+with tarfile.open(fileobj=raw,mode='w',format=tarfile.GNU_FORMAT) as t:
+    for p in sorted(set(names)):
+        t.add(p,arcname=p.replace(os.sep,'/'),recursive=False,filter=meta)
+with open(n+'.tar.gz','wb') as f:
+    with gzip.GzipFile(fileobj=f,mode='wb',mtime=epoch) as g:
+        g.write(raw.getvalue())
+" "$name") || { echo "python3 is required to make the archives (the program must be marked executable in them)" >&2; exit 1; }
   fi
   rm -rf "$stage"
 done
 # .deb and .rpm packages for Linux (needs nfpm; skipped with a note when it is missing, PACKAGES=0 turns it off).
 if [ "${PACKAGES:-1}" != 0 ]; then
   if command -v "${NFPM:-nfpm}" >/dev/null 2>&1; then
-    scripts/build-packages.sh "$VERSION"
+    bash scripts/build-packages.sh "$VERSION"
   else
     echo "note: nfpm was not found, so no .deb/.rpm packages were built (scripts/build-packages.sh)" >&2
   fi

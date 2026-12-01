@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -37,6 +38,55 @@ func adminUsersPath(cfgPath string, a *model.Admin) string {
 	return filepath.Join(dir, a.UsersFile)
 }
 
+// maxAdminConns is how many connections the web admin accepts at once. The admin is on a public address after install,
+// and the limits of the site listeners do not cover it: a client that opens connections and sends nothing must not
+// be able to use up the sockets and memory of the server.
+const maxAdminConns = 512
+
+// limitListener returns a listener that accepts at most n connections at a time; further ones wait in the system's
+// accept queue until one closes.
+func limitListener(l net.Listener, n int) net.Listener {
+	return &limitedListener{Listener: l, sem: make(chan struct{}, n), done: make(chan struct{})}
+}
+
+type limitedListener struct {
+	net.Listener
+	sem      chan struct{}
+	done     chan struct{} // closed by Close: an Accept that waits for a free slot gives up
+	doneOnce sync.Once
+}
+
+func (l *limitedListener) Close() error {
+	l.doneOnce.Do(func() { close(l.done) })
+	return l.Listener.Close()
+}
+
+func (l *limitedListener) Accept() (net.Conn, error) {
+	select {
+	case l.sem <- struct{}{}:
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+	c, err := l.Listener.Accept()
+	if err != nil {
+		<-l.sem
+		return nil, err
+	}
+	return &limitedConn{Conn: c, release: func() { <-l.sem }}, nil
+}
+
+type limitedConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *limitedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
+
 // openAdmin starts the web admin when the configuration has an admin block. It returns what to close on shutdown.
 // The listener is opened here, so an address in use fails the start instead of leaving the admin silently off.
 func (a *app) openAdmin(cfg *model.Config) (io.Closer, error) {
@@ -48,6 +98,7 @@ func (a *app) openAdmin(cfg *model.Config) (io.Closer, error) {
 	if err != nil {
 		return nil, err
 	}
+	ln = limitListener(ln, maxAdminConns)
 	secure := false
 	if ad.Certificate != "" {
 		cert, err := tls.LoadX509KeyPair(ad.Certificate, ad.CertificateKey)
@@ -157,7 +208,7 @@ func (c adminCloser) Close() error {
 
 func cmdAdmin(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lotus admin <enable|passwd|users> [options]")
+		fmt.Fprintln(stderr, "usage: lotus admin <enable|passwd|users|cert> [options]")
 		return exitUsage
 	}
 	switch args[0] {
@@ -167,8 +218,10 @@ func cmdAdmin(args []string, stdout, stderr io.Writer) int {
 		return cmdAdminPasswd(args[1:], stdout, stderr)
 	case "users":
 		return cmdAdminUsers(args[1:], stdout, stderr)
+	case "cert":
+		return cmdAdminCert(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "lotus admin: unknown subcommand %q\n\nsubcommands: enable, passwd, users\n", args[0])
+		fmt.Fprintf(stderr, "lotus admin: unknown subcommand %q\n\nsubcommands: enable, passwd, users, cert\n", args[0])
 		return exitUsage
 	}
 }

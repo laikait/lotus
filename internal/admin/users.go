@@ -37,6 +37,17 @@ const (
 
 var userNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// ValidatePassword says whether a password is acceptable: at least 10 and at most 256 bytes.
+func ValidatePassword(password string) error {
+	if len(password) < 10 {
+		return errors.New("the password must be at least 10 characters")
+	}
+	if len(password) > 256 {
+		return errors.New("the password is too long (at most 256 characters)")
+	}
+	return nil
+}
+
 // ValidName reports whether name can be an account name.
 func ValidName(name string) bool { return userNameRe.MatchString(name) }
 
@@ -144,11 +155,8 @@ func (u Users) Set(name, role, password string) error {
 	if role != RoleAdmin && role != RoleViewer {
 		return fmt.Errorf("the role must be %q or %q", RoleAdmin, RoleViewer)
 	}
-	if len(password) < 10 {
-		return errors.New("the password must be at least 10 characters")
-	}
-	if len(password) > 256 {
-		return errors.New("the password is too long (at most 256 characters)")
+	if err := ValidatePassword(password); err != nil {
+		return err
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
@@ -186,7 +194,12 @@ func (u Users) write(list []User) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Chmod(0o600); err != nil && !errors.Is(err, os.ErrInvalid) { // Windows has no such mode
+		tmp.Close()
+		return err
+	}
+	// Private before the hashes are written into it (on Windows the mode above means nothing: this sets the ACL).
+	if err := protectFile(tmp.Name()); err != nil {
 		tmp.Close()
 		return err
 	}

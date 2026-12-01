@@ -10,9 +10,9 @@ A new install has **no site**. Until you add one, every request gets the plain 4
 
 ## 1. Sign in to the web admin
 
-The admin listens on this computer only: `http://127.0.0.1:7080/`. On a server, reach it through an SSH tunnel (`ssh -L 7080:127.0.0.1:7080 YOUR-SERVER`) instead of opening the port.
+The installer asks for the first admin username and password (Windows: a wizard page; Linux packages: at the terminal). The admin is then at `https://YOUR-SERVER-IP:7080/`: HTTPS on port 7080, reachable from other computers, with a self-signed certificate that LOTUS made. Your browser warns about it the first time; compare the SHA-256 fingerprint it shows with the one `lotus setup` printed (Linux: at the end of the install; Windows: it is in the certificate details of `C:\Program Files\Lotus\admin-tls\admin.crt`). Open TCP 7080 in your firewall (the Windows installer offers to; on Linux see [linux-install.md](linux-install.md#the-web-admin-on-a-public-address)) and, if you can, limit the networks that may reach it.
 
-Make an account first if the installer did not (Linux package: `sudo -u lotus lotus admin passwd admin`, then `sudo systemctl restart lotus`; Windows: the installer's wizard page).
+If nothing asked for an account (an unattended install), make it now: `sudo -u lotus lotus setup` (Windows: `lotus setup` in an Administrator terminal), then restart the service.
 
 ## 2. Add a static site
 

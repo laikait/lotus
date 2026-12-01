@@ -29,6 +29,8 @@ const (
 	maxFailures   = 5                // wrong passwords from one address ...
 	failureWindow = 10 * time.Minute // ... within this time lock that address out for the same time
 	maxSessions   = 1000
+	maxFailTable  = 10000 // addresses remembered for the lock-out
+	maxVerifies   = 4     // password checks (argon2id, 64 MiB each) running at the same moment
 )
 
 // Options configure a Server.
@@ -56,8 +58,9 @@ type session struct {
 }
 
 type failures struct {
-	count int
-	first time.Time
+	count   int // wrong passwords inside the window
+	pending int // attempts admitted and not yet finished
+	first   time.Time
 }
 
 // Server is the admin's HTTP handler and listener.
@@ -72,6 +75,8 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	fails    map[string]*failures
+
+	verifySlots chan struct{} // one token per password check that is running
 }
 
 // New builds a Server. Call Serve to run it.
@@ -85,7 +90,8 @@ func New(opts Options) *Server {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	s := &Server{opts: opts, log: opts.Log.With("component", "admin"), sessions: map[string]*session{}, fails: map[string]*failures{}}
+	s := &Server{opts: opts, log: opts.Log.With("component", "admin"), sessions: map[string]*session{}, fails: map[string]*failures{},
+		verifySlots: make(chan struct{}, maxVerifies)}
 	s.http = &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -93,6 +99,9 @@ func New(opts Options) *Server {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
+		// A browser needs a handful of streams; the default (250 per connection) would let one client hold that many
+		// unfinished sign-in bodies.
+		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: 16},
 	}
 	return s
 }
@@ -317,20 +326,41 @@ type loginBody struct {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ip := remote(r)
-	if s.locked(ip) {
-		s.log.Warn("sign-in refused: too many failures", "ip", ip)
-		writeError(w, http.StatusTooManyRequests, "too many failed sign-ins; try again later")
-		return
-	}
+	// The request is read first (at most 16 KiB, and the server's own read deadline): a client that sends nothing or
+	// sends slowly uses up a connection, not the sign-in budget of its address (that would let one client behind a
+	// shared address lock the others out without ever guessing a password).
 	var body loginBody
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "send the name and password as JSON")
 		return
 	}
+	// A password check costs 64 MiB and some CPU (argon2id). Only a few run at once, for all addresses together, so
+	// an attacker with many addresses cannot use sign-in to exhaust the memory of the server. The slot is taken
+	// BEFORE the table of addresses is touched: a request that is turned away as busy changes nothing there (it
+	// cannot push another address's lock-out out of a full table).
+	select {
+	case s.verifySlots <- struct{}{}:
+	default:
+		s.log.Warn("sign-in refused: too many checks at once", "ip", ip)
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "the server is busy; try again in a moment")
+		return
+	}
+	defer func() { <-s.verifySlots }() // also when the check panics
+	// The attempt is counted before the password is checked: parallel requests from one address cannot all pass the
+	// lock-out check before the first of them fails. The reservation is ended by the deferred release whatever
+	// happens (a return, a panic): only a completed wrong password counts against the address.
+	if !s.admit(ip) {
+		s.log.Warn("sign-in refused: too many failures", "ip", ip)
+		writeError(w, http.StatusTooManyRequests, "too many failed sign-ins; try again later")
+		return
+	}
+	wrong, success := false, false
+	defer func() { s.release(ip, wrong, success) }()
 	user, ok := s.opts.Users.Verify(body.Name, body.Password)
 	if !ok {
-		s.fail(ip)
+		wrong = true
 		s.log.Warn("sign-in failed", "ip", ip, "user", truncate(body.Name, 64))
 		writeError(w, http.StatusUnauthorized, "wrong name or password")
 		return
@@ -345,8 +375,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sessions[id] = sess
-	delete(s.fails, ip)
 	s.mu.Unlock()
+	success = true
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true, Secure: s.opts.Secure,
 		SameSite: http.SameSiteStrictMode, Expires: sess.expires})
 	s.log.Info("signed in", "ip", ip, "user", user.Name, "role", user.Role)
@@ -385,32 +415,83 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request, sess *session) {
 
 // ---- failed sign-ins and expiry ----
 
-func (s *Server) locked(ip string) bool {
+// admit reserves one sign-in attempt for an address and says whether it may go on: false when the address already has
+// maxFailures wrong passwords, or attempts still being checked, inside the window, or when the table of addresses is
+// full of attempts in progress. Every admitted attempt must be ended with release.
+func (s *Server) admit(ip string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.opts.Now()
+	f := s.fails[ip]
+	if f != nil && f.pending == 0 && f.count > 0 && now.Sub(f.first) > failureWindow {
+		delete(s.fails, ip)
+		f = nil
+	}
+	if f == nil {
+		s.makeRoomLocked(now)
+		if len(s.fails) >= maxFailTable {
+			return false // every remembered address is being checked right now: refuse a new one
+		}
+		f = &failures{first: now}
+		s.fails[ip] = f
+	}
+	if f.count+f.pending >= maxFailures {
+		return false
+	}
+	f.pending++
+	return true
+}
+
+// release ends an attempt that admit allowed. A wrong password counts against the address; a right one clears the
+// wrong ones counted so far (the attempts of the same address that are still being checked keep their reservation).
+// An attempt that never got as far as a check counts for nothing. An address with nothing left is forgotten.
+func (s *Server) release(ip string, wrong, success bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.fails[ip]
 	if f == nil {
-		return false
+		return
 	}
-	if s.opts.Now().Sub(f.first) > failureWindow {
+	if f.pending > 0 {
+		f.pending--
+	}
+	switch {
+	case wrong:
+		if f.count == 0 {
+			f.first = s.opts.Now() // the window starts at the first wrong password (after a reset, too)
+		}
+		f.count++
+	case success:
+		f.count = 0
+	}
+	if f.pending == 0 && f.count == 0 {
 		delete(s.fails, ip)
-		return false
 	}
-	return f.count >= maxFailures
 }
 
-func (s *Server) fail(ip string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.fails[ip]
-	if f == nil || s.opts.Now().Sub(f.first) > failureWindow {
-		if len(s.fails) > 10000 { // an attacker with many addresses must not grow the table without end
-			s.fails = map[string]*failures{}
-		}
-		f = &failures{first: s.opts.Now()}
-		s.fails[ip] = f
+// makeRoomLocked keeps the table of failing addresses bounded without forgetting everybody at once: first the
+// entries whose window has passed, then, if the table is still full, the oldest ones.
+func (s *Server) makeRoomLocked(now time.Time) {
+	if len(s.fails) < maxFailTable {
+		return
 	}
-	f.count++
+	for ip, f := range s.fails {
+		if f.pending == 0 && now.Sub(f.first) > failureWindow {
+			delete(s.fails, ip)
+		}
+	}
+	for len(s.fails) >= maxFailTable {
+		oldest, when := "", now
+		for ip, f := range s.fails {
+			if f.pending == 0 && !f.first.After(when) {
+				oldest, when = ip, f.first
+			}
+		}
+		if oldest == "" {
+			return // everything left is being checked right now
+		}
+		delete(s.fails, oldest)
+	}
 }
 
 func (s *Server) expireLocked() {

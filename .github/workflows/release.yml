@@ -33,7 +33,7 @@ jobs:
         run: make security
       - name: Install nfpm (builds the .deb and .rpm packages)
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
-      - run: scripts/release.sh "${GITHUB_REF_NAME}"
+      - run: bash scripts/release.sh "${GITHUB_REF_NAME}"
 
       - name: Take out the Windows program to be signed
         if: env.SIGN == 'true'

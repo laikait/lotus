@@ -50,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdService(args[1:], stdout, stderr)
 	case "admin":
 		return cmdAdmin(args[1:], stdout, stderr)
+	case "setup":
+		return cmdSetup(args[1:], stdout, stderr)
 	case "site":
 		return cmdSite(args[1:], stdout, stderr)
 	case "listener":
@@ -112,8 +114,10 @@ Commands:
   status [--json]             Show the running server's state
   certs [--json] [--warn-days N]
                               List the certificates in use and when they expire
+  setup [--username NAME] [--password-stdin|--password-file F] [--address HOST:PORT]
+                              Make the first web admin account and turn the admin on over HTTPS (default 0.0.0.0:7080)
   admin passwd [--role admin|viewer] <name>
-                              Add a web admin account or change its password; also: admin users, admin enable [--address HOST:PORT]
+                              Add a web admin account or change its password; also: admin users, admin enable [--address HOST:PORT], admin cert rotate
   site add [--root DIR] [--aliases A,B] [--security-headers basic] <name>
                               Add a site (a file in the sites.d folder); also: site list, site remove <name>, site default auto|none|NAME
   listener add [--https] [--http3] [--if-busy ADDRESS] <name> <address>

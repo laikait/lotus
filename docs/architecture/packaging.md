@@ -31,7 +31,7 @@ Install steps for Linux, FreeBSD and macOS by hand: [../linux-install.md](../lin
 | Configuration | `/etc/lotus/main.conf` (kept on upgrade, `noreplace`), `/etc/lotus/sites.d/` |
 | Licences, README, examples | `/usr/share/doc/lotus/` |
 
-The post-install script makes the `lotus` system account, and on a **first install** the first listener (80, or 8080 when busy) and the web admin on `127.0.0.1:7080` (same commands as the Windows installer; no site is made), gives `/etc/lotus` to `lotus`, enables and starts the service. An **upgrade** keeps every file and restarts the service. Removing the package stops and disables the service; the configuration, certificates, logs, web directories and the account stay, also on a purge. The packages are not signed and declare no dependencies (PHP is the owner's choice, see `php.md`).
+The post-install script makes the `lotus` system account, and on a **first install** the first listener (80, or 8080 when busy) and, when somebody is at a terminal, asks for the first admin account and turns the web admin on at `0.0.0.0:7080` over HTTPS with a self-signed certificate (`lotus setup --tty`; with no terminal nothing is asked and the admin stays off until `lotus setup` is run; no site is made), gives `/etc/lotus` to `lotus`, enables and starts the service. An **upgrade** keeps every file and restarts the service. Removing the package stops and disables the service; the configuration, certificates, logs, web directories and the account stay, also on a purge. The packages are not signed and declare no dependencies (PHP is the owner's choice, see `php.md`).
 
 ## Release archives
 

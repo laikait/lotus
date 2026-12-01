@@ -15,16 +15,28 @@ Check the file against `SHA256SUMS` from the release page first. The package:
 
 - installs `/usr/bin/lotus`, the systemd unit, `/etc/lotus/main.conf` and `/etc/lotus/sites.d/`, and the licences and examples in `/usr/share/doc/lotus/`;
 - makes the system account `lotus` (no login) and gives it `/etc/lotus`;
-- on a **first install**, makes the first listener (port 80, or 8080 when something holds 80) and the web admin on `127.0.0.1:7080`, then enables and starts the service. **No site is made**: every request gets the 404 page until you add one;
+- on a **first install**, makes the first listener (port 80, or 8080 when something holds 80), **asks for the first web admin username and password** when you are at a terminal, turns the web admin on at `https://YOUR-SERVER-IP:7080/` (all addresses, HTTPS with a self-signed certificate that LOTUS makes), then enables and starts the service. **No site is made**: every request gets the 404 page until you add one;
+- with **no terminal on standard input** (a script, CI, `ssh` without `-t`, `DEBIAN_FRONTEND=noninteractive`, or `LOTUS_SKIP_SETUP=1`) nothing is asked and the admin stays off: run `sudo -u lotus lotus setup` afterwards (see below). `apt -y` alone does not stop the question when you are at a terminal. A password is never read from the environment or the package;
+- when a host firewall (ufw or firewalld) is on and you are at a terminal, **asks whether to open TCP 7080** (default yes; `LOTUS_SKIP_FIREWALL=1` skips the question). Without a terminal it only prints the command. An **upgrade** changes none of this: not the admin address, the accounts, the certificate, nor the firewall;
 - on an **upgrade**, keeps all your files and restarts the service;
 - on removal, stops the service and leaves your configuration, certificates, logs, web directories and the account alone (a purge too).
 
-Then:
+If the install asked for the account, the admin is ready: open `https://YOUR-SERVER-IP:7080/` after allowing TCP 7080 in the firewall (see "The web admin on a public address" below). If it did not ask (no terminal, or you pressed Ctrl+C):
 
 ```sh
-sudo -u lotus lotus admin passwd admin        # the web admin account (asks for a password)
-sudo systemctl restart lotus                   # the admin reads its accounts at start
-ssh -L 7080:127.0.0.1:7080 YOUR-SERVER        # from your computer, then open http://127.0.0.1:7080/
+sudo -u lotus lotus setup                      # asks for a username and password, makes the certificate, turns the admin on
+sudo systemctl restart lotus                   # the admin starts with the service
+```
+
+Run it as the `lotus` account (`sudo -u lotus`): the configuration files belong to `lotus`, and LOTUS refuses to read them as another account. For a script, pipe the password in from wherever you keep it (never put it on the command line, and keep `set -x` off around it):
+
+```sh
+your-secret-command | sudo -u lotus lotus setup --username admin --password-stdin
+```
+
+Then add your first site:
+
+```sh
 sudo mkdir -p /var/www/example.com && sudo chown lotus:lotus /var/www/example.com
 sudo -u lotus lotus site add example.com --root /var/www/example.com --aliases www.example.com
 sudo systemctl reload lotus
@@ -83,24 +95,23 @@ server {
 
 The `lotus` account must be able to read `/etc/lotus` and write nothing there except what the web admin saves, so give it the folder: `sudo chown -R lotus:lotus /etc/lotus`.
 
-## 3. Make the first listener, the admin and an account
+## 3. Make the first listener and the first web admin account
 
-These write the managed file `sites.d/00-lotus-server.conf`, which the web admin edits later. Run them as root (or as `lotus`) with `--config /etc/lotus/main.conf`; `--config` can be left out on Linux, where that is the default.
+These write the managed file `sites.d/00-lotus-server.conf`, which the web admin edits later. Run them as root with `--config /etc/lotus/main.conf` (FreeBSD: `/usr/local/etc/lotus/main.conf`; on macOS use a config file of your own); `--config` can be left out where that is the default.
 
 ```sh
 sudo lotus listener add http 0.0.0.0:80 --if-busy 0.0.0.0:8080       # 80, or 8080 when something holds 80
-sudo lotus admin enable --address 127.0.0.1:7080
-sudo lotus admin passwd admin                                          # asks for the password
 sudo chown -R lotus:lotus /etc/lotus
+sudo -u lotus lotus setup                                              # username and password, certificate, the admin on 0.0.0.0:7080
 ```
 
-The admin listens on this computer only. To reach it from another computer, use an SSH tunnel (`ssh -L 7080:127.0.0.1:7080 server`) rather than opening the port. Like on Windows, **no site is made**: until you add one, every request gets the 404 page.
+`lotus setup` asks for the first account (the password is not shown and not kept anywhere in clear), makes a self-signed certificate for the admin in `/etc/lotus/admin-tls/`, and turns the admin on at `https://YOUR-SERVER-IP:7080/` over HTTPS. Like on Windows, **no site is made**: until you add one, every request gets the 404 page. Read "The web admin on a public address" below before you open port 7080.
 
 Add the first site (or use the Sites page of the admin):
 
 ```sh
 sudo mkdir -p /var/www/example.com && sudo chown lotus:lotus /var/www/example.com
-sudo lotus site add example.com --root /var/www/example.com --aliases www.example.com
+sudo -u lotus lotus site add example.com --root /var/www/example.com --aliases www.example.com
 sudo -u lotus lotus config validate /etc/lotus/main.conf     # as lotus: root refuses files that lotus owns
 ```
 
@@ -150,7 +161,30 @@ curl -i http://127.0.0.1/             # 404 page until a site matches the Host
 curl -i -H 'Host: example.com' http://127.0.0.1/
 ```
 
-Open the admin through the tunnel at http://127.0.0.1:7080/ and sign in with the account from step 3.
+Open the admin at `https://YOUR-SERVER-IP:7080/` (from this server: `https://127.0.0.1:7080/`) and sign in with the account from step 3.
+
+## The web admin on a public address
+
+**What you get.** After setup the admin listens on `0.0.0.0:7080` over HTTPS. LOTUS refuses plain HTTP on an address that other computers can reach, because the password would cross the network in clear, and a new server has no domain name to get a certificate for, so LOTUS makes its own: an ECDSA P-256 certificate valid for one year, for `localhost`, the loopback addresses, the host name and the addresses of the network interfaces (add a public NAT address with `--cert-ip`). The key is readable only by the `lotus` account.
+
+**The browser warns the first time.** That is correct: nobody vouches for a self-signed certificate. `lotus setup` prints its SHA-256 fingerprint; compare it with the one the browser shows (View certificate) before you type the password. Get the fingerprint over a channel you trust (the console of the server, or SSH), not from the page itself. When the server has a domain name, put a real certificate on the Settings page (Admin).
+
+**The session cookie is shared by every port of the same host name.** A browser sends the admin's cookie (`lotus_admin`, `HttpOnly`, `Secure`) to every site on the same host name or IP address, whatever the port, so a site served on port 443 at the same address as the admin can see it. Do not host untrusted sites (other people's code) under the host name or IP address you use for the admin, or give the admin its own host name. Changes still need the CSRF token, which only the admin page holds.
+
+**Open the port.** The panel is reachable from outside only when the host firewall, and your cloud provider's security group or router, allow TCP 7080:
+
+```sh
+sudo ufw allow 7080/tcp                                                      # Ubuntu with ufw
+sudo firewall-cmd --permanent --add-port=7080/tcp && sudo firewall-cmd --reload   # Fedora, RHEL, Rocky, Alma
+```
+
+The package changes the firewall only when you say so: at a terminal, with ufw or firewalld on and the admin just set up, it asks "Allow TCP port 7080 now? [Y/n]" (Enter or `y` opens the port; anything else leaves the firewall as it is). Without a terminal it only prints the command. `LOTUS_SKIP_FIREWALL=1` skips the question, and `LOTUS_ADMIN_ADDRESS=0.0.0.0:PORT` (an address, never a password) moves the admin to another port when 7080 is taken.
+
+**Limit who can reach it** (recommended). Anyone who can reach port 7080 can try to sign in; five wrong passwords from one address within ten minutes lock that address out until ten minutes after its first wrong one, and only a few password checks run at once, but a public sign-in page is still a target, and the admin can change what the server serves. Restrict it to your own networks: `sudo -u lotus lotus setup --reconfigure --allow 203.0.113.0/24` (repeat `--allow`; a reconfigure changes only the options you give), or the `allow` list on the Settings page. The check uses the address of the TCP connection, so behind a proxy it sees the proxy. Users behind one shared address (a company NAT) share the lock-out.
+
+**The address changed, or the certificate runs out** (after a year): `sudo -u lotus lotus admin cert rotate --cert-ip NEW-IP` makes a new certificate (a new fingerprint), then restart the service.
+
+**Locked out?** Use the console: `sudo -u lotus lotus admin passwd NAME` sets a password, `sudo -u lotus lotus admin users` lists accounts, `sudo -u lotus lotus setup --reconfigure --address 127.0.0.1:7080 --no-tls --allow any` puts the admin back on this computer only, with no network limit (a limit that lists only remote networks would also refuse the tunnel, which arrives from this computer), then use an SSH tunnel: `ssh -L 7080:127.0.0.1:7080 YOUR-SERVER` and open `http://127.0.0.1:7080/` on your own computer.
 
 ## Day to day
 

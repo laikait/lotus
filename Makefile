@@ -59,7 +59,7 @@ bench: build
 	go run ./tools/bench -lotus bin/lotus
 
 dist:
-	scripts/release.sh $(VERSION)
+	bash scripts/release.sh $(VERSION)
 
 # The named security suite: every test whose name starts with TestSecurity, in every package (docs/security-tests.md).
 security:

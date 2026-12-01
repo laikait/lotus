@@ -156,7 +156,7 @@ func reorderFlags(args []string) []string {
 // isBoolFlag names the flags of the commands that use reorderFlags that take no value.
 func isBoolFlag(a string) bool {
 	switch strings.TrimLeft(a, "-") {
-	case "password-stdin", "https", "http3":
+	case "password-stdin", "https", "http3", "tty", "reconfigure", "no-tls", "replace":
 		return true
 	}
 	return false // "address", "security-headers" and the others take a value

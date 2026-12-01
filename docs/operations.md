@@ -33,7 +33,7 @@ Back up these, together:
 
 ## Certificates
 
-- `lotus certs` lists the certificates in use and when they expire; it exits with 8 when one is missing, expired or about to expire (`--warn-days N`), so a monitoring job can run it.
+- `lotus certs` lists the certificates **of your sites** and when they expire; it exits with 8 when one is missing, expired or about to expire (`--warn-days N`), so a monitoring job can run it. It does **not** include the web admin's own certificate (valid for a year when LOTUS made it): watch that one with `openssl x509 -enddate -noout -in /etc/lotus/admin-tls/admin.crt` (Windows: the same file under `C:\Program Files\Lotus\admin-tls`).
 - Renewal is automatic. `lotus certs renew DOMAIN` (or the Renew button) forces one; it will not run twice within 24 hours.
 - The server must stay reachable on the challenge port (80 or 443) and the DNS must point to it.
 
@@ -47,7 +47,9 @@ Back up these, together:
 ## Accounts and access
 
 - Web admin accounts: `lotus admin passwd NAME`, `lotus admin users`, or the Users page (roles `admin` and `viewer`; the last admin cannot be removed). A password change signs that account out everywhere.
-- Keep the admin on `127.0.0.1` and reach it through an SSH tunnel. If you must open it, use HTTPS and the `allow` list of the admin setting.
+- The admin listens on `0.0.0.0:7080` over HTTPS after install (`lotus setup`). Restrict who can reach it with the `allow` list (`sudo -u lotus lotus setup --reconfigure --allow NETWORK`, or the Settings page) and the firewall; or move it back to this computer only (`sudo -u lotus lotus setup --reconfigure --address 127.0.0.1:7080 --no-tls --allow any`) and use an SSH tunnel.
+- The admin's certificate is self-signed and valid for a year: `sudo -u lotus lotus admin cert rotate` makes a new one (restart afterwards), or put a real certificate on the Settings page.
+- Sign-in protection: five wrong passwords from one address within ten minutes lock it out until ten minutes after its first wrong one (counted before the check, so a burst of parallel attempts cannot get around it), and at most four password checks run at once.
 - Run configuration commands as the service account on Linux (`sudo -u lotus lotus ...`); root refuses config files that `lotus` owns.
 
 ## Hardening checklist

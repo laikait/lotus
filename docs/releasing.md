@@ -10,7 +10,7 @@ Related pages: [windows-installer.md](windows-installer.md), [linux-install.md](
 |---|---|---|
 | Go (version in `go.mod`) and Git | build and tag | https://go.dev/dl/ |
 | Git Bash (Windows) or WSL | runs `scripts/release.sh` | comes with Git for Windows |
-| `python3` or `zip` | the Windows `.zip` archive | |
+| `python3` | the archives: it sets the file modes (the program must be executable in the Unix archives) and makes the Windows `.zip` (`zip` is the fallback for the `.zip` only) | https://www.python.org/ |
 | nfpm v2.49.0 | the `.deb` and `.rpm` | `go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0` |
 | Inno Setup 6 or 7 | the Windows installer | https://jrsoftware.org/isdl.php |
 
