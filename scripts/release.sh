@@ -44,5 +44,13 @@ with zipfile.ZipFile(n+'.zip','w',zipfile.ZIP_DEFLATED) as z:
   fi
   rm -rf "$stage"
 done
-(cd dist && (sha256sum lotus-* 2>/dev/null || shasum -a 256 lotus-*) > SHA256SUMS)
+# .deb and .rpm packages for Linux (needs nfpm; skipped with a note when it is missing, PACKAGES=0 turns it off).
+if [ "${PACKAGES:-1}" != 0 ]; then
+  if command -v "${NFPM:-nfpm}" >/dev/null 2>&1; then
+    scripts/build-packages.sh "$VERSION"
+  else
+    echo "note: nfpm was not found, so no .deb/.rpm packages were built (scripts/build-packages.sh)" >&2
+  fi
+fi
+(cd dist && (sha256sum lotus[-_]* 2>/dev/null || shasum -a 256 lotus[-_]*) > SHA256SUMS)
 echo; cat dist/SHA256SUMS

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 )
@@ -122,11 +123,13 @@ RuntimeDirectoryMode=0750
 StateDirectory=lotus
 LogsDirectory=lotus
 
-# Hardening. Add the document roots and log directories your sites write to
-# with ReadWritePaths=; everything else is read-only.
+# Hardening. Everything is read-only except the paths above and the folder of the
+# configuration (the web admin saves its settings and sites there). Add the document
+# roots and log directories your sites write to with ReadWritePaths=.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths=%[4]s
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
@@ -141,7 +144,7 @@ UMask=0027
 
 [Install]
 WantedBy=multi-user.target
-`, p.User, p.Binary, p.Config)
+`, p.User, p.Binary, p.Config, path.Dir(filepath.ToSlash(p.Config)))
 }
 
 func rcdScript(p serviceParams) string {

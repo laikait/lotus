@@ -1,6 +1,6 @@
 # Packaging, services and releases
 
-**Status:** `lotus service`, the Windows service mode, `scripts/release.sh` and the release workflow are implemented. Signed binaries, `.deb`/`.rpm` packages and a Windows installer are not built yet.
+**Status:** `lotus service`, the Windows service mode, `scripts/release.sh` and the release workflow are implemented. `.deb` and `.rpm` packages are built with nfpm (`scripts/build-packages.sh`, `packaging/`). Signed binaries are not built yet.
 
 ## Running as a service
 
@@ -17,6 +17,21 @@ lotus service uninstall
 **Windows.** In an administrator shell, `lotus service install --config C:\Program Files\Lotus\main.conf` registers the `LOTUS` service: starts at boot, restarts after a crash (after 2 s, 10 s, then a minute). Start it with `net start LOTUS`. Under the service manager the server's output goes to `C:\Program Files\Lotus\logs\lotus.log` (a service has no console), a stop request from the manager is a graceful stop, and `lotus reload` / `lotus status` work as on any platform. PHP through `php_backend { command ... }` needs no PHP-FPM (`docs/architecture/php.md`).
 
 `install` never starts the service and never creates accounts or directories outside the one file or registration it describes.
+
+Install steps for Linux, FreeBSD and macOS by hand: [../linux-install.md](../linux-install.md). The Windows installer: [../windows-installer.md](../windows-installer.md). Making a release by hand: [../releasing.md](../releasing.md).
+
+## .deb and .rpm packages
+
+`scripts/build-packages.sh [VERSION]` builds `lotus_VERSION_{amd64,arm64}.deb` and `lotus-VERSION-1.{x86_64,aarch64}.rpm` into `dist/` with [nfpm](https://nfpm.goreleaser.com) (the release workflow installs v2.49.0; `scripts/release.sh` calls the script when nfpm is on PATH). The definition is `packaging/nfpm.yaml`.
+
+| What | Where |
+|---|---|
+| Program | `/usr/bin/lotus` |
+| Unit | `/usr/lib/systemd/system/lotus.service` (`packaging/lotus.service`; a test keeps it equal to `lotus service unit --user lotus --binary /usr/bin/lotus --config /etc/lotus/main.conf`) |
+| Configuration | `/etc/lotus/main.conf` (kept on upgrade, `noreplace`), `/etc/lotus/sites.d/` |
+| Licences, README, examples | `/usr/share/doc/lotus/` |
+
+The post-install script makes the `lotus` system account, and on a **first install** the first listener (80, or 8080 when busy) and the web admin on `127.0.0.1:7080` (same commands as the Windows installer; no site is made), gives `/etc/lotus` to `lotus`, enables and starts the service. An **upgrade** keeps every file and restarts the service. Removing the package stops and disables the service; the configuration, certificates, logs, web directories and the account stay, also on a purge. The packages are not signed and declare no dependencies (PHP is the owner's choice, see `php.md`).
 
 ## Release archives
 
@@ -40,4 +55,4 @@ The plan for signed releases: Authenticode-sign `lotus.exe` with a timestamp in 
 
 ## Not built yet
 
-`.deb` and `.rpm` packages (with the `lotus` account and directories created by the package), a Windows installer (MSI/MSIX), a Homebrew formula, build provenance attestations, and the signing step above.
+a FreeBSD package, an MSI/MSIX for Windows, a Homebrew formula, build provenance attestations, and the signing step above.

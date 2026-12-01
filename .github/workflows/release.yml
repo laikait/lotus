@@ -29,6 +29,8 @@ jobs:
         with:
           go-version: stable
       - run: go test ./...
+      - name: Install nfpm (builds the .deb and .rpm packages)
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
       - run: scripts/release.sh "${GITHUB_REF_NAME}"
 
       - name: Take out the Windows program to be signed
@@ -61,4 +63,4 @@ jobs:
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/lotus-* dist/SHA256SUMS --draft --verify-tag --title "${GITHUB_REF_NAME}" --generate-notes
+        run: gh release create "${GITHUB_REF_NAME}" dist/lotus[-_]* dist/SHA256SUMS --draft --verify-tag --title "${GITHUB_REF_NAME}" --generate-notes

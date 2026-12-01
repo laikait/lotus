@@ -1,0 +1,58 @@
+# Definition of the .deb and .rpm packages (built by scripts/build-packages.sh with nfpm).
+# VERSION and ARCH (amd64 or arm64) come from the environment; dist/pkg/lotus is the built program.
+name: lotus
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: httpd
+priority: optional
+maintainer: Laika IT <noreply@laikait.invalid>
+description: |
+  LOTUS web server for PHP and shared hosting.
+  Static files, PHP, reverse proxy and load balancing, automatic HTTPS and a web admin.
+vendor: Laika IT
+homepage: https://github.com/laikait/lotus
+license: LOTUS Licence 1.0
+
+contents:
+  - src: dist/pkg/lotus
+    dst: /usr/bin/lotus
+    file_info:
+      mode: 0755
+  - src: packaging/lotus.service
+    dst: /usr/lib/systemd/system/lotus.service
+    file_info:
+      mode: 0644
+  - src: packaging/main.conf
+    dst: /etc/lotus/main.conf
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - dst: /etc/lotus/sites.d
+    type: dir
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/doc/lotus/LICENSE
+    file_info:
+      mode: 0644
+  - src: LICENSE-APACHE-2.0
+    dst: /usr/share/doc/lotus/LICENSE-APACHE-2.0
+    file_info:
+      mode: 0644
+  - src: THIRD_PARTY_NOTICES.md
+    dst: /usr/share/doc/lotus/THIRD_PARTY_NOTICES.md
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/lotus/README.md
+    file_info:
+      mode: 0644
+  - src: configs/examples
+    dst: /usr/share/doc/lotus/examples
+    type: tree
+
+scripts:
+  postinstall: packaging/postinstall.sh
+  preremove: packaging/preremove.sh
+  postremove: packaging/postremove.sh
