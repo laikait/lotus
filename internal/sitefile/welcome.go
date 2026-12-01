@@ -31,30 +31,31 @@ const welcomeTemplate = `<!DOCTYPE html>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{min-height:100vh;display:flex;flex-direction:column;color:#e9e5f7;font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;line-height:1.55;background:radial-gradient(1100px 620px at 50% -12%,#5b2bbd 0%,rgba(91,43,189,0) 62%),linear-gradient(180deg,#160b33 0%,#0d0721 100%)}
-main{flex:1;display:flex;align-items:center;justify-content:center;padding:48px 20px}
-.wrap{width:100%;max-width:880px;text-align:center}
-.logo{width:84px;height:84px;margin:0 auto 22px;display:block;filter:drop-shadow(0 10px 28px rgba(124,58,237,.55))}
-.pill{display:inline-flex;align-items:center;gap:8px;padding:5px 14px;border-radius:999px;background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.35);color:#86efac;font-size:13px;font-weight:600;letter-spacing:.02em}
-.pill i{width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 4px rgba(74,222,128,.18)}
-h1{margin:20px 0 10px;font-size:clamp(32px,6vw,52px);line-height:1.1;font-weight:800;letter-spacing:-.02em;color:#fff;overflow-wrap:anywhere}
-.lead{margin:0 auto;max-width:34em;font-size:clamp(16px,2.2vw,19px);color:#c9c1e6}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:44px 0 8px;padding:0;list-style:none;text-align:left;counter-reset:s}
-.steps li{position:relative;padding:22px 20px 20px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);counter-increment:s}
-.steps li:before{content:counter(s);display:grid;place-items:center;width:30px;height:30px;margin-bottom:12px;border-radius:50%;background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;font-weight:700;font-size:14px}
-.steps b{display:block;margin-bottom:4px;color:#fff;font-size:16px}
-.steps span{color:#b9b0da;font-size:14px}
-.meta{margin:26px 0 0;color:#8f86b5;font-size:13px}
-footer{padding:20px;text-align:center;color:#8f86b5;font-size:13px;border-top:1px solid rgba(255,255,255,.08)}
-footer b{color:#c9c1e6;letter-spacing:.12em}
-@media (prefers-reduced-motion:no-preference){.logo{animation:float 6s ease-in-out infinite}@keyframes float{50%{transform:translateY(-6px)}}}
+body{min-height:100vh;display:flex;flex-direction:column;background:#fff;color:#1f2937;font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;line-height:1.6}
+header{padding:18px 28px;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.14em;font-size:14px;color:#111827}
+.logo{width:26px;height:26px;display:block}
+main{flex:1;display:flex;align-items:center;justify-content:center;padding:56px 24px}
+.wrap{width:100%;max-width:760px}
+.status{margin:0 0 14px;font-size:13px;font-weight:600;letter-spacing:.06em;color:#6d28d9}
+h1{margin:0 0 12px;font-size:clamp(30px,5vw,42px);line-height:1.15;font-weight:700;color:#111827;overflow-wrap:anywhere}
+.lead{margin:0 0 36px;max-width:36em;font-size:17px;color:#4b5563}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin:0;padding:0;list-style:none;border:1px solid #e5e7eb;border-radius:8px;counter-reset:s}
+.steps li{padding:20px;border-left:1px solid #e5e7eb;counter-increment:s}
+.steps li:first-child{border-left:0}
+.steps li:before{content:counter(s);display:block;margin-bottom:8px;font-size:13px;font-weight:700;color:#6d28d9}
+.steps b{display:block;margin-bottom:4px;font-size:15px;color:#111827}
+.steps span{font-size:14px;color:#4b5563}
+.meta{margin:20px 0 0;font-size:14px;color:#6b7280}
+footer{padding:18px 28px;border-top:1px solid #e5e7eb;font-size:13px;color:#6b7280}
+footer b{color:#374151;letter-spacing:.1em}
+@media (max-width:620px){.steps li{border-left:0;border-top:1px solid #e5e7eb}.steps li:first-child{border-top:0}}
 </style>
 </head>
 <body>
+<header><svg class="logo" viewBox="0 0 64 64" role="img" aria-label="LOTUS"><rect width="64" height="64" rx="15" fill="#6d28d9"/><g transform="translate(0 2)"><path d="M32 50C14 50 8 36 8 30c10 2 18 8 24 20z" fill="#c4b5fd" transform="rotate(-8 32 50)"/><path d="M32 50c18 0 24-14 24-20-10 2-18 8-24 20z" fill="#c4b5fd" transform="rotate(8 32 50)"/><path d="M32 50C20 46 15 33 17 20c9 5 15 16 15 30z" fill="#ddd6fe"/><path d="M32 50c12-4 17-17 15-30-9 5-15 16-15 30z" fill="#ddd6fe"/><path d="M32 50C23 40 23 24 32 9c9 15 9 31 0 41z" fill="#fff"/></g></svg>LOTUS</header>
 <main>
 <div class="wrap">
-<svg class="logo" viewBox="0 0 64 64" role="img" aria-label="LOTUS"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#5b21b6"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#g)"/><g transform="translate(0 2)"><path d="M32 50C14 50 8 36 8 30c10 2 18 8 24 20z" fill="#c4b5fd" transform="rotate(-8 32 50)"/><path d="M32 50c18 0 24-14 24-20-10 2-18 8-24 20z" fill="#c4b5fd" transform="rotate(8 32 50)"/><path d="M32 50C20 46 15 33 17 20c9 5 15 16 15 30z" fill="#ddd6fe"/><path d="M32 50c12-4 17-17 15-30-9 5-15 16-15 30z" fill="#ddd6fe"/><path d="M32 50C23 40 23 24 32 9c9 15 9 31 0 41z" fill="#fff"/><path d="M10 53q22 8 44 0-22 4-44 0z" fill="#a78bfa"/></g></svg>
-<span class="pill"><i></i>Online</span>
+<p class="status">Online</p>
 <h1>%HEADING%</h1>
 <p class="lead">%LEAD%</p>
 <ol class="steps">
