@@ -4,7 +4,7 @@
 
 **Do not open a public issue for security problems.**
 
-Report vulnerabilities privately to the LOTUS security team at: `support@laikait.com` *(placeholder — set the real address before the first public release)*.
+Report vulnerabilities privately to the LOTUS security team at: `support@laikait.com`.
 
 Please include:
 - The affected LOTUS version(s) and platform.
