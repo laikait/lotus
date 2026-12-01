@@ -199,7 +199,7 @@ func TestProxyFailuresAreGatewayErrors(t *testing.T) {
 	}
 }
 
-func TestProxyRequestBodyLimit(t *testing.T) {
+func TestSecurityProxyRequestBodyLimit(t *testing.T) {
 	be, _ := echoBackend(t)
 	rt := proxyRoute("/", model.Actions{Proxy: "app"})
 	_, base := proxyServer(t, []model.Upstream{upstreamOf("app", be.URL)}, []model.Route{rt},

@@ -234,7 +234,7 @@ func TestAccessLogRecordsBytesOfFileResponses(t *testing.T) {
 	}
 }
 
-func TestAccessLogIsInjectionSafe(t *testing.T) {
+func TestSecurityAccessLogIsInjectionSafe(t *testing.T) {
 	h := start(t, baseConfig(siteConf("a.test", docroot(t, "x"), "http")))
 	conn, err := net.Dial("tcp", h.addr("http"))
 	must(t, err)
@@ -265,7 +265,7 @@ func TestAccessLogIsInjectionSafe(t *testing.T) {
 	}
 }
 
-func TestConnectionLimit(t *testing.T) {
+func TestSecurityConnectionLimit(t *testing.T) {
 	cfg := baseConfig(siteConf("a.test", docroot(t, "x"), "http"))
 	withLimits(cfg, func(l *model.Limits) { l.MaxConnections = 2 })
 	h := start(t, cfg)
@@ -310,7 +310,7 @@ func TestConnectionLimit(t *testing.T) {
 	}
 }
 
-func TestSlowHeadersAreCutOff(t *testing.T) {
+func TestSecuritySlowHeadersAreCutOff(t *testing.T) {
 	cfg := baseConfig(siteConf("a.test", docroot(t, "x"), "http"))
 	withLimits(cfg, func(l *model.Limits) { l.HeaderTimeout = model.Duration(300 * time.Millisecond) })
 	h := start(t, cfg)
@@ -522,7 +522,7 @@ func httpsGet(t *testing.T, addr, name string, trust certFiles) (*http.Response,
 	return resp, string(b)
 }
 
-func TestMisdirectedRequestIsRefused(t *testing.T) {
+func TestSecurityMisdirectedRequestIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	a := makeCert(t, dir, []string{"a.test"}, now.Add(-time.Hour), now.Add(1000*time.Hour))

@@ -38,7 +38,7 @@ func waitForLog(h *harness, want string) string {
 	return h.stdout.String()
 }
 
-func TestClientIPFromTrustedProxy(t *testing.T) {
+func TestSecurityClientIPFromTrustedProxy(t *testing.T) {
 	h, base := clientIPSite(t, "127.0.0.0/8") // the test client connects from loopback
 
 	resp, body := do(t, "GET", base+"/", map[string]string{"X-Forwarded-For": "203.0.113.7"}, "")
@@ -66,7 +66,7 @@ func TestClientIPFromTrustedProxy(t *testing.T) {
 	}
 }
 
-func TestForwardedHeadersAreIgnoredFromUntrustedPeers(t *testing.T) {
+func TestSecurityForwardedHeadersAreIgnoredFromUntrustedPeers(t *testing.T) {
 	h, base := clientIPSite(t) // no trusted proxies
 
 	resp, body := do(t, "GET", base+"/", map[string]string{"X-Forwarded-For": "198.51.100.9", "Forwarded": "for=198.51.100.9"}, "")

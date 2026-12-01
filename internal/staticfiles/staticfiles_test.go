@@ -198,7 +198,7 @@ func TestDirectories(t *testing.T) {
 	}
 }
 
-func TestRedirectCannotLeaveTheSite(t *testing.T) {
+func TestSecurityRedirectCannotLeaveTheSite(t *testing.T) {
 	srv, _ := newSite(t, Options{}, fspath.Policy{})
 	// A request path that looks like a protocol-relative URL must not become an open redirect.
 	for _, p := range []string{"//docs", "///docs", "//docs//"} {
@@ -209,7 +209,7 @@ func TestRedirectCannotLeaveTheSite(t *testing.T) {
 	}
 }
 
-func TestMissingAndHiddenAndTraversal(t *testing.T) {
+func TestSecurityMissingAndHiddenAndTraversal(t *testing.T) {
 	srv, _ := newSite(t, Options{}, fspath.Policy{})
 	tests := []struct {
 		path string
@@ -238,7 +238,7 @@ func TestMissingAndHiddenAndTraversal(t *testing.T) {
 }
 
 // Raw requests let us send paths that Go's HTTP client would clean up.
-func TestTraversalAttempts(t *testing.T) {
+func TestSecurityTraversalAttempts(t *testing.T) {
 	srv, _ := newSite(t, Options{}, fspath.Policy{})
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	paths := []string{
@@ -276,7 +276,7 @@ func rawGet(t *testing.T, addr, rawPath string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
-func TestSymlinkEscapeIsNotServed(t *testing.T) {
+func TestSecuritySymlinkEscapeIsNotServed(t *testing.T) {
 	srv, root := newSite(t, Options{}, fspath.Policy{Symlinks: fspath.SymlinksFollow})
 	outside := filepath.Join(filepath.Dir(root), "outside.txt")
 	if err := os.Symlink(outside, filepath.Join(root, "leak.txt")); err != nil {

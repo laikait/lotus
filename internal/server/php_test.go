@@ -150,7 +150,7 @@ func TestSplitScript(t *testing.T) {
 	}
 }
 
-func TestPHPParamsFromARequest(t *testing.T) {
+func TestSecurityPHPParamsFromARequest(t *testing.T) {
 	r := httptest.NewRequest("POST", "/blog/index.php/a/b?x=1", strings.NewReader("data"))
 	r.Host = "[::1]:8443"
 	r.RemoteAddr = "192.0.2.7:5555"
@@ -502,7 +502,7 @@ func TestPHPChunkedRequestBodyGetsAContentLength(t *testing.T) {
 	}
 }
 
-func TestPHPBodyLimit(t *testing.T) {
+func TestSecurityPHPBodyLimit(t *testing.T) {
 	p := startPHP(t, nil, phpRoutes(), func(s *model.Site) { s.Limits.MaxRequestBody = 1024 })
 	big := strings.Repeat("x", 5000)
 
@@ -523,7 +523,7 @@ func TestPHPBodyLimit(t *testing.T) {
 	}
 }
 
-func TestPHPRequestHeaders(t *testing.T) {
+func TestSecurityPHPRequestHeaders(t *testing.T) {
 	p := startPHP(t, nil, phpRoutes(), nil)
 	do(t, "GET", p.base+"/app.php", map[string]string{
 		"X-Custom":      "a",
@@ -544,7 +544,7 @@ func TestPHPRequestHeaders(t *testing.T) {
 	}
 }
 
-func TestPHPIgnoresForwardedForFromUntrustedClients(t *testing.T) {
+func TestSecurityPHPIgnoresForwardedForFromUntrustedClients(t *testing.T) {
 	p := startPHP(t, nil, phpRoutes(), nil)
 	// Without a trusted proxy, X-Forwarded-For is ignored.
 	do(t, "GET", p.base+"/app.php", map[string]string{"X-Forwarded-For": "203.0.113.5"}, "")

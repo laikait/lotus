@@ -29,6 +29,8 @@ jobs:
         with:
           go-version: stable
       - run: go test ./...
+      - name: Named security suite
+        run: make security
       - name: Install nfpm (builds the .deb and .rpm packages)
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
       - run: scripts/release.sh "${GITHUB_REF_NAME}"

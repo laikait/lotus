@@ -16,7 +16,7 @@ GOVULNCHECK_VERSION := v1.10.0
 
 PLATFORMS := linux/amd64 linux/arm64 freebsd/amd64 windows/amd64 darwin/arm64
 
-.PHONY: all build test race vet fmt fmt-check lint vuln cross dist docs bench check clean
+.PHONY: all build test race vet fmt fmt-check lint vuln cross dist docs bench check clean security reload-stress
 
 all: check build
 
@@ -60,6 +60,15 @@ bench: build
 
 dist:
 	scripts/release.sh $(VERSION)
+
+# The named security suite: every test whose name starts with TestSecurity, in every package (docs/security-tests.md).
+security:
+	go test -count=1 -run "^TestSecurity" ./...
+
+# 1,000 configuration reloads under load (checklist row 14); skipped by plain `go test` (needs LOTUS_RELOAD_STRESS=1).
+reload-stress: export LOTUS_RELOAD_STRESS = 1
+reload-stress:
+	go test -count=1 -timeout=5m -run "^TestReload1000UnderLoad$$" ./internal/server
 
 check: fmt-check vet test
 

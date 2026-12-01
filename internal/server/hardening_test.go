@@ -84,7 +84,7 @@ func TestWellFormedRequestsWork(t *testing.T) {
 	}
 }
 
-func TestMalformedRequestsAreRejected(t *testing.T) {
+func TestSecurityMalformedRequestsAreRejected(t *testing.T) {
 	_, addr := hardenedServer(t, nil)
 	tests := []struct {
 		name, payload string
@@ -122,7 +122,7 @@ func TestMalformedRequestsAreRejected(t *testing.T) {
 // disagree about where a request ends, so one request is read as two. When a
 // request has conflicting framing, the connection must be closed after the
 // response, so the bytes that follow are never read as a request.
-func TestConflictingFramingClosesTheConnection(t *testing.T) {
+func TestSecurityConflictingFramingClosesTheConnection(t *testing.T) {
 	h, addr := hardenedServer(t, nil)
 	hidden := "GET /smuggled HTTP/1.1\r\nHost: a.test\r\n\r\n"
 	payloads := map[string]string{
@@ -151,7 +151,7 @@ func TestConflictingFramingClosesTheConnection(t *testing.T) {
 // is the next request. (CL.0 and chunk extensions are only dangerous when a
 // proxy in front frames them differently, which the connection-close rule for
 // chunked bodies and the strict header checks cover.)
-func TestUnambiguousPipeliningFollowsTheRFC(t *testing.T) {
+func TestSecurityUnambiguousPipeliningFollowsTheRFC(t *testing.T) {
 	_, addr := hardenedServer(t, nil)
 	raw := exchange(t, addr, "POST / HTTP/1.1\r\nHost: a.test\r\nContent-Length: 0\r\n\r\nGET /hello.txt HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n\r\n", 3*time.Second)
 	if got := statuses(raw); len(got) != 2 || got[0] != 405 || got[1] != 200 {
@@ -164,7 +164,7 @@ func TestUnambiguousPipeliningFollowsTheRFC(t *testing.T) {
 	}
 }
 
-func TestOversizedHeadersAreRefused(t *testing.T) {
+func TestSecurityOversizedHeadersAreRefused(t *testing.T) {
 	_, addr := hardenedServer(t, nil)
 	tests := map[string]string{
 		"one huge header":      "GET / HTTP/1.1\r\nHost: a.test\r\nX-Big: " + strings.Repeat("a", 20000) + "\r\n\r\n",
@@ -186,7 +186,7 @@ func TestOversizedHeadersAreRefused(t *testing.T) {
 	}
 }
 
-func TestExpectContinueDoesNotInviteAHugeBody(t *testing.T) {
+func TestSecurityExpectContinueDoesNotInviteAHugeBody(t *testing.T) {
 	_, addr := hardenedServer(t, nil)
 	// The client announces 100 MB and waits for "100 Continue" before sending
 	// it. The server must answer 413 without ever inviting the body.
@@ -199,11 +199,10 @@ func TestExpectContinueDoesNotInviteAHugeBody(t *testing.T) {
 	}
 }
 
-func TestChunkedBodyOverTheLimitIsStopped(t *testing.T) {
-	// Without a Content-Length the size is not known up front: the limit must
-	// still hold while the body is read. A route that reads the body needs the
-	// PHP/proxy phases; the static handler refuses POST, so only the headers
-	// of the request matter here, and a declared length is checked at once.
+func TestSecurityDeclaredBodyOverTheLimitIsRefused(t *testing.T) {
+	// A declared Content-Length over the limit is refused at once, before the body is read. (A chunked body, whose
+	// size is not known up front, is stopped while it is read: see TestSecurityProxyBodyLimitBoundary and
+	// TestSecurityProxyRequestBodyLimit, which need a route that reads the body.)
 	_, addr := hardenedServer(t, func(c *model.Config) {
 		c.Sites[0].Limits.MaxRequestBody = 100
 	})
@@ -213,7 +212,7 @@ func TestChunkedBodyOverTheLimitIsStopped(t *testing.T) {
 	}
 }
 
-func TestAbsoluteFormTargetDoesNotConfuseVirtualHosts(t *testing.T) {
+func TestSecurityAbsoluteFormTargetDoesNotConfuseVirtualHosts(t *testing.T) {
 	cfg := baseConfig(siteConf("a.test", docroot(t, "site-a"), "http"), siteConf("b.test", docroot(t, "site-b"), "http"))
 	h := start(t, cfg)
 	// The Host header says b.test, the request target says a.test. net/http
@@ -251,7 +250,7 @@ func TestRejectedRequestsAreCountedAndLogged(t *testing.T) {
 	}
 }
 
-func TestSlowHeadersAreCountedAsDropped(t *testing.T) {
+func TestSecuritySlowHeadersAreCountedAsDropped(t *testing.T) {
 	h, addr := hardenedServer(t, nil)
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {

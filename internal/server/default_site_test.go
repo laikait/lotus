@@ -7,7 +7,7 @@ import (
 
 // default_site decides who answers a host name that no site has: nobody (the 404 page), a chosen site, or, when the
 // setting is absent, the first site as before.
-func TestDefaultSiteDecidesWhoAnswersAnUnknownHost(t *testing.T) {
+func TestSecurityDefaultSiteDecidesWhoAnswersAnUnknownHost(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setting string
 		status  int

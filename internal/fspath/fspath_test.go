@@ -180,7 +180,7 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
-func TestSymlinkPolicies(t *testing.T) {
+func TestSecuritySymlinkPolicies(t *testing.T) {
 	root, outside := site(t)
 	symlink(t, "index.html", filepath.Join(root, "inside-file")) // relative, inside, to a file
 	symlink(t, "a", filepath.Join(root, "inside-dir"))           // relative, inside, to a directory
@@ -261,7 +261,7 @@ func TestSymlinkDotfileCombination(t *testing.T) {
 	}
 }
 
-func TestWindowsHazards(t *testing.T) {
+func TestSecurityWindowsHazards(t *testing.T) {
 	bad := []string{
 		"con", "CON", "nul", "NUL.txt", "aux.tar.gz", "com1", "LPT9", "conin$",
 		"file.txt::$DATA", "file.txt:stream", "name.", "name ", "a<b", "a>b", `a"b`, "a|b", "a?b", "a*b",
@@ -290,7 +290,7 @@ func TestPlatformHazardAppliesOnlyOnWindows(t *testing.T) {
 	}
 }
 
-func TestOpenRejectsHazardousNamesOnWindows(t *testing.T) {
+func TestSecurityOpenRejectsHazardousNamesOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows-only behavior")
 	}
@@ -303,7 +303,7 @@ func TestOpenRejectsHazardousNamesOnWindows(t *testing.T) {
 	}
 }
 
-func TestHtaccessFilesAreNeverServedButCanBeRead(t *testing.T) {
+func TestSecurityHtaccessFilesAreNeverServedButCanBeRead(t *testing.T) {
 	root, _ := site(t)
 	for _, f := range []string{".htaccess", ".htpasswd", "sub/.htaccess", "sub/.HTACCESS", "sub/.htsomething"} {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(f)), []byte("x"), 0o644); err != nil {

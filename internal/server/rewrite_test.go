@@ -126,7 +126,7 @@ func TestTryFilesWithEncodedNames(t *testing.T) {
 	}
 }
 
-func TestRewriteRejectsHeaderInjection(t *testing.T) {
+func TestSecurityRewriteRejectsHeaderInjection(t *testing.T) {
 	routes := []model.Route{
 		{Kind: model.RoutePrefix, Path: "/r/", Rewrites: []model.Rewrite{rewrite(`(?s)^/r/(.*)$`, "/x/{re.1}", model.RewritePermanent)}},
 		{Kind: model.RoutePrefix, Path: "/"},

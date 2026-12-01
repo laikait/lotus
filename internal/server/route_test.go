@@ -146,7 +146,7 @@ func TestReturnAndRedirects(t *testing.T) {
 	}
 }
 
-func TestReturnRejectsHeaderInjection(t *testing.T) {
+func TestSecurityReturnRejectsHeaderInjection(t *testing.T) {
 	routes := []model.Route{{Kind: model.RoutePrefix, Path: "/", Actions: ret(302, "/x{path}")}}
 	_, base := routedSite(t, routes)
 	resp, _ := do(t, "GET", base+"/a%0d%0aSet-Cookie:%20evil=1", nil, "")

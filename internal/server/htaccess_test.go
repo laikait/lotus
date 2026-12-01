@@ -218,7 +218,7 @@ Header set X-Only-Hello 1
 	}
 }
 
-func TestHtaccessFilesAreNeverServed(t *testing.T) {
+func TestSecurityHtaccessFilesAreNeverServed(t *testing.T) {
 	_, base, _ := htServer(t, map[string]string{
 		".htaccess":     "Options -Indexes\n",
 		"sub/.htaccess": "Options -Indexes\n",
@@ -232,7 +232,7 @@ func TestHtaccessFilesAreNeverServed(t *testing.T) {
 	}
 }
 
-func TestHtaccessCatchAllDoesNotTakeHiddenFilesForPages(t *testing.T) {
+func TestSecurityHtaccessCatchAllDoesNotTakeHiddenFilesForPages(t *testing.T) {
 	p := htPHP(t, map[string]string{".htaccess": wpHtaccess, "sub/.htpasswd": "u:h"}, nil)
 	for _, path := range []string{"/.htaccess", "/sub/.htpasswd", "/sub/.htaccess", "/.HTACCESS"} {
 		resp, body := p.get(t, path)
