@@ -68,9 +68,13 @@ func normalizeSettings(sp *Spec) {
 	if !isPHP(sp.Template) {
 		sp.PHPBackend = ""
 	}
+	sp.ProxyGroup = strings.TrimSpace(sp.ProxyGroup)
 	if sp.Template != "proxy" {
-		sp.ProxyURL = ""
-	} else { // files are not served, so these settings would do nothing
+		sp.ProxyURL, sp.ProxyGroup = "", ""
+	} else {
+		if sp.ProxyGroup != "" {
+			sp.ProxyURL = "" // the group names the servers
+		} // files are not served, so these settings would do nothing
 		sp.ErrorPages, sp.Symlinks, sp.Dotfiles, sp.HTAccess = nil, "", "", false
 	}
 	if isPHP(sp.Template) && len(sp.Index) == 0 {
@@ -114,7 +118,11 @@ func validateSettings(sp Spec) error {
 			return fmt.Errorf("PHP backend %q: use letters, digits, _ and - only", sp.PHPBackend)
 		}
 	}
-	if sp.Template == "proxy" {
+	if sp.Template == "proxy" && sp.ProxyGroup != "" {
+		if !backendRe.MatchString(sp.ProxyGroup) {
+			return fmt.Errorf("upstream group %q: use letters, digits, _ and - only", sp.ProxyGroup)
+		}
+	} else if sp.Template == "proxy" {
 		if !proxyRe.MatchString(sp.ProxyURL) {
 			return fmt.Errorf("proxy address %q must look like http://127.0.0.1:3000 or https://app.internal:8443 (no path, no user name)", sp.ProxyURL)
 		}
@@ -176,8 +184,16 @@ func DocRoot(sp Spec) string {
 	return sp.Root
 }
 
-// UpstreamName is the name of the upstream a proxy site gets.
-func UpstreamName(site string) string { return "site-" + site }
+// UpstreamName is the name of the upstream a proxy site with one URL gets.
+func UpstreamName(site string) string { return SiteUpstreamPrefix + site }
+
+// proxyTarget is the upstream a proxy site's route sends requests to.
+func proxyTarget(sp Spec) string {
+	if sp.ProxyGroup != "" {
+		return sp.ProxyGroup
+	}
+	return UpstreamName(sp.Name)
+}
 
 // render is the text of a site file for a normalized, valid spec.
 func render(sp Spec) string {
@@ -185,7 +201,7 @@ func render(sp Spec) string {
 	b.WriteString(Marker + "\n")
 	js, _ := json.Marshal(sp)
 	b.WriteString(SpecPrefix + string(js) + "\n")
-	if sp.Template == "proxy" {
+	if sp.Template == "proxy" && sp.ProxyGroup == "" {
 		fmt.Fprintf(&b, "upstream %q {\n    backend %q\n}\n\n", UpstreamName(sp.Name), sp.ProxyURL)
 	}
 	fmt.Fprintf(&b, "site %q {\n", sp.Name)
@@ -259,7 +275,7 @@ func render(sp Spec) string {
 		b.WriteString("    }\n")
 		b.WriteString("\n    route \"/\" {\n        try_files [ \"{uri}\", \"{uri}/\", \"/index.php?{query}\" ]\n    }\n")
 	case sp.Template == "proxy":
-		fmt.Fprintf(&b, "\n    route \"/\" {\n        proxy %q\n    }\n", UpstreamName(sp.Name))
+		fmt.Fprintf(&b, "\n    route \"/\" {\n        proxy %q\n    }\n", proxyTarget(sp))
 	}
 	b.WriteString("}\n")
 	return b.String()

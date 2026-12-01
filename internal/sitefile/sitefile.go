@@ -44,6 +44,7 @@ type Spec struct {
 	Template        string            `json:"template,omitempty"`         // static (default), php, wordpress, laravel, proxy
 	PHPBackend      string            `json:"php_backend,omitempty"`      // name of a php_backend, for the PHP templates
 	ProxyURL        string            `json:"proxy_url,omitempty"`        // http(s)://host:port, for the proxy template
+	ProxyGroup      string            `json:"proxy_group,omitempty"`      // an upstream group (Upstreams page) instead of ProxyURL
 	RateRequests    int               `json:"rate_requests,omitempty"`    // 0: no rate limit
 	RatePer         string            `json:"rate_per,omitempty"`         // 1s, 1m or 1h
 	RateBurst       int               `json:"rate_burst,omitempty"`       // 0: the server's default

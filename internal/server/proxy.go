@@ -162,3 +162,13 @@ func (rt *siteRuntime) proxyFailure(out http.ResponseWriter, r *http.Request, up
 	rt.log.Warn("proxy: request failed", "upstream", upstream, "status", status, "error", err)
 	rt.status(out, r, status, "")
 }
+
+// UpstreamStatus is the state of every backend of every upstream of the configuration that is running, by upstream name.
+func (s *Server) UpstreamStatus() map[string][]proxy.BackendStatus {
+	g := s.gen.Load()
+	out := make(map[string][]proxy.BackendStatus, len(g.upstream))
+	for name, u := range g.upstream {
+		out[name] = u.Status()
+	}
+	return out
+}

@@ -40,6 +40,7 @@ func (s *Server) listSiteFiles(w http.ResponseWriter, r *http.Request, _ *sessio
 		"templates":    sitefile.Templates,
 		"php_backends": backends,
 		"listeners":    s.opts.Sites.ListenerNames(),
+		"upstreams":    s.opts.Sites.UpstreamGroupNames(),
 		"php_labels":   s.phpLabels(),
 		"hint":         s.opts.Sites.IncludeHint(),
 	})

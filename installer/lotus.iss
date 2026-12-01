@@ -76,7 +76,7 @@ Name: "{group}\Uninstall LOTUS"; Filename: "{uninstallexe}"
 ; sites.d\00-lotus-server.conf, so the Listeners page of the web admin can change it. An earlier install has a listener
 ; in main.conf already; then "listener add" refuses (the name exists) and nothing changes. It runs before the check,
 ; because a new main.conf has no listener of its own.
-Filename: "{app}\lotus.exe"; Parameters: "listener add http {code:ListenerHost|x}:80 --if-busy {code:ListenerHost|x}:8080 --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; StatusMsg: "Setting up the web server address..."
+Filename: "{app}\lotus.exe"; Parameters: "listener add http {code:ListenerHost|x}:80 --if-busy {code:ListenerHost|x}:8080 --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; Check: NeedsListener; StatusMsg: "Setting up the web server address..."
 ; A new main.conf holds only the include line, so the web admin and the sample site are made here, as managed files
 ; the web admin can change (Settings and Sites pages). An earlier install keeps its own main.conf, which already has
 ; both, so these two run only for a new one (FreshConfig).
@@ -97,6 +97,45 @@ var
   AdminPage: TInputQueryWizardPage;
   NetPage: TInputOptionWizardPage;
   NewConfig: Boolean;
+  ListenerWanted: Boolean;
+
+// True when no listener exists yet (a new install). An upgrade has one already and must not get a second.
+function NeedsListener: Boolean;
+begin
+  Result := ListenerWanted;
+end;
+
+// True if the file holds a "listen" block.
+function HasListen(path: String): Boolean;
+var
+  raw: AnsiString;
+begin
+  Result := LoadStringFromFile(path, raw) and (Pos('listen "', String(raw)) > 0);
+end;
+
+// An upgrade over the first installers: they wrote a listener on 127.0.0.1:8080 into main.conf. A site with no
+// "listeners" is on every listener, so it answered on 8080 as well as on the panel's listener. When the managed
+// server file has a listener, that old block is taken out (a copy is kept as main.conf.before-upgrade).
+procedure RemoveOldListener(conf, server: String);
+var
+  raw: AnsiString;
+  s, block, note: String;
+  changed: Boolean;
+begin
+  if not HasListen(server) then Exit;
+  if not LoadStringFromFile(conf, raw) then Exit;
+  s := String(raw);
+  block := 'listen "http" {' + #13#10 + '        address "127.0.0.1:8080"' + #13#10 + '    }' + #13#10 + #13#10;
+  note := '    # Only this computer can reach the server until you change the address.' + #13#10 +
+          '    # Use "0.0.0.0:80" to accept connections from the network.' + #13#10 + '    ';
+  changed := StringChangeEx(s, note + block, '', True) > 0;
+  if not changed then
+    changed := StringChangeEx(s, 'listen "http" {' + #10 + '        address "127.0.0.1:8080"' + #10 + '    }' + #10 + #10, '', True) > 0;
+  if changed then begin
+    SaveStringToFile(conf + '.before-upgrade', raw, False);
+    SaveStringToFile(conf, AnsiString(s), False);
+  end;
+end;
 
 // True when this install makes main.conf (no earlier one): the admin and the sample site are then made by commands.
 function FreshConfig: Boolean;
@@ -179,6 +218,10 @@ var
 begin
   if CurStep = ssInstall then begin
     NewConfig := not FileExists(ExpandConstant('{app}\main.conf')); // before the files are copied
+    if not NewConfig then
+      RemoveOldListener(ExpandConstant('{app}\main.conf'), ExpandConstant('{app}\sites.d\00-lotus-server.conf'));
+    // A listener is added only when none exists: not in main.conf (after the clean-up) and not in the server file.
+    ListenerWanted := NewConfig or not (HasListen(ExpandConstant('{app}\main.conf')) or HasListen(ExpandConstant('{app}\sites.d\00-lotus-server.conf')));
     Exec(ExpandConstant('{sys}\sc.exe'), 'stop LOTUS', '', SW_HIDE, ewWaitUntilTerminated, rc);
     Sleep(2000);
     Exec(ExpandConstant('{sys}\sc.exe'), 'delete LOTUS', '', SW_HIDE, ewWaitUntilTerminated, rc);

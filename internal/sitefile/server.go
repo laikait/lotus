@@ -15,8 +15,8 @@ import (
 	"github.com/laikait/lotus/internal/config/model"
 )
 
-// The managed server file holds the server-level settings that the admin may change: PHP pools and the HTTPS
-// wizard. It is sites.d/00-lotus-server.conf (the 00 makes it load first), written the same way as a site file: a
+// The managed server file holds the server-level settings that the admin may change: PHP pools, listeners, upstream groups,
+// settings and the HTTPS wizard. It is sites.d/00-lotus-server.conf (the 00 makes it load first), written the same way as a site file: a
 // marker, a spec line, and text that must equal what is rendered from the spec, or the file counts as hand-written.
 
 // ServerFile is the name (without .conf) of the managed server file.
@@ -62,6 +62,7 @@ type ServerSpec struct {
 	PHP        []PHPPoolSpec  `json:"php,omitempty"`
 	DefaultPHP string         `json:"default_php,omitempty"` // the pool new PHP sites use; one of PHP
 	Listeners  []ListenerSpec `json:"listeners,omitempty"`
+	Upstreams  []UpstreamSpec `json:"upstreams,omitempty"` // groups of backend servers (the Upstreams page)
 	HTTPS      *HTTPSSpec     `json:"https,omitempty"`
 	// The server settings (limits, proxies, TLS, compression, admin, metrics): see settings.go. The fields are
 	// written at the top level of the spec.
@@ -169,6 +170,7 @@ func NormalizeServer(sp ServerSpec) ServerSpec {
 			l.HTTP3 = false // HTTP/3 is TLS only
 		}
 	}
+	sp.Upstreams = normalizeUpstreams(sp.Upstreams)
 	sp.SettingsSpec = normalizeServerSettings(sp.SettingsSpec)
 	if sp.HTTPS != nil {
 		h := *sp.HTTPS
@@ -255,6 +257,9 @@ func ValidateServer(sp ServerSpec) error {
 			return fmt.Errorf("listener %q: HTTP/3 needs HTTPS", l.Name)
 		}
 	}
+	if err := validateUpstreams(sp.Upstreams); err != nil {
+		return err
+	}
 	if err := validateServerSettings(sp.SettingsSpec); err != nil {
 		return err
 	}
@@ -309,6 +314,7 @@ func RenderServer(sp ServerSpec) string {
 		}
 		fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n    protocol https\n}\n", HTTPSListener, h.HTTPS)
 	}
+	renderUpstreams(&b, sp.Upstreams)
 	renderSettings(&b, sp.SettingsSpec)
 	// One tls block: the lowest TLS version of the settings and the acme block of the HTTPS setup are in the same
 	// directive, and a directive can be written only once.
@@ -387,7 +393,7 @@ func (s *Store) SaveServer(sp ServerSpec) (old []byte, err error) {
 	} else {
 		old = nil
 	}
-	if len(sp.PHP) == 0 && len(sp.Listeners) == 0 && sp.HTTPS == nil && sp.SettingsSpec.IsEmpty() {
+	if len(sp.PHP) == 0 && len(sp.Listeners) == 0 && len(sp.Upstreams) == 0 && sp.HTTPS == nil && sp.SettingsSpec.IsEmpty() {
 		if old == nil {
 			return nil, nil
 		}

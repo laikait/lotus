@@ -66,7 +66,7 @@ func (a *app) openAdmin(cfg *model.Config) (io.Closer, error) {
 		a.log.Warn("the admin has no accounts: nobody can sign in", "users_file", users.Path, "fix", "run: lotus admin passwd NAME")
 	}
 	srv := admin.New(admin.Options{
-		Backend: a, Sites: &sitefile.Store{Config: a.path}, PHP: a.phpPools, PHPInstall: phpManager(filepath.Join(filepath.Dir(a.path), "php")), PHPRestart: a.srv.RestartPHPPool, Logs: a.logSources, Traffic: a.traffic, Users: users, SessionTTL: ad.SessionTTL, Allow: ad.Allow, Secure: secure, Log: a.log,
+		Backend: a, Sites: &sitefile.Store{Config: a.path}, PHP: a.phpPools, PHPInstall: phpManager(filepath.Join(filepath.Dir(a.path), "php")), PHPRestart: a.srv.RestartPHPPool, Logs: a.logSources, Traffic: a.traffic, Upstreams: a.upstreamLive, Users: users, SessionTTL: ad.SessionTTL, Allow: ad.Allow, Secure: secure, Log: a.log,
 	})
 	go func() {
 		if err := srv.Serve(ln); err != nil {
@@ -117,6 +117,18 @@ func (a *app) traffic() admin.Traffic {
 	}
 	for _, s := range snap.Sites {
 		out.Sites = append(out.Sites, conv(s))
+	}
+	return out
+}
+
+// upstreamLive gives the admin's Upstreams page the state of every running backend.
+func (a *app) upstreamLive() map[string][]admin.BackendLive {
+	status := a.srv.UpstreamStatus()
+	out := make(map[string][]admin.BackendLive, len(status))
+	for name, list := range status {
+		for _, b := range list {
+			out[name] = append(out[name], admin.BackendLive{Address: b.Address, Healthy: b.Healthy, Active: b.Active, Requests: b.Requests, Failures: b.Failures})
+		}
 	}
 	return out
 }

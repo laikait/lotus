@@ -34,12 +34,13 @@ const (
 // Options configure a Server.
 type Options struct {
 	Backend    control.Backend
-	Sites      *sitefile.Store    // the sites.d folder; nil: no site pages
-	PHP        func() []PHPPool   // the managed php-cgi pools; nil: none
-	PHPInstall PHPInstaller       // installs and configures PHP versions; nil: no such page
-	PHPRestart func(string) bool  // replace the processes of the pool with this name; false: no such pool; nil: not offered
-	Traffic    func() Traffic     // running totals for the live traffic page; nil: none
-	Logs       func() []LogSource // the log files that can be shown; nil: none
+	Sites      *sitefile.Store                 // the sites.d folder; nil: no site pages
+	PHP        func() []PHPPool                // the managed php-cgi pools; nil: none
+	PHPInstall PHPInstaller                    // installs and configures PHP versions; nil: no such page
+	PHPRestart func(string) bool               // replace the processes of the pool with this name; false: no such pool; nil: not offered
+	Traffic    func() Traffic                  // running totals for the live traffic page; nil: none
+	Upstreams  func() map[string][]BackendLive // the running state of every backend, by upstream name; nil: none
+	Logs       func() []LogSource              // the log files that can be shown; nil: none
 	Users      Users
 	SessionTTL time.Duration
 	Allow      []netip.Prefix // empty: any address
@@ -169,6 +170,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/listeners", s.auth(RoleViewer, s.listenerList))
 		mux.HandleFunc("PUT /v1/listeners/{name}", s.auth(RoleAdmin, s.listenerSave))
 		mux.HandleFunc("DELETE /v1/listeners/{name}", s.auth(RoleAdmin, s.listenerDelete))
+		mux.HandleFunc("GET /v1/upstreams", s.auth(RoleViewer, s.upstreamList))
+		mux.HandleFunc("PUT /v1/upstreams/{name}", s.auth(RoleAdmin, s.upstreamSave))
+		mux.HandleFunc("DELETE /v1/upstreams/{name}", s.auth(RoleAdmin, s.upstreamDelete))
 		mux.HandleFunc("GET /v1/https", s.auth(RoleAdmin, s.httpsStatus))
 		mux.HandleFunc("PUT /v1/https", s.auth(RoleAdmin, s.httpsSave))
 		mux.HandleFunc("DELETE /v1/https", s.auth(RoleAdmin, s.httpsDelete))

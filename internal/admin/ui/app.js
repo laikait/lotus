@@ -85,7 +85,7 @@
   function showView(name) {
     var parts = String(name).split("/"), arg = parts[1] || "";
     name = parts[0];
-    view = ["sites", "listeners", "cache", "php", "phpsettings", "server", "logs", "config", "traffic", "users", "settings"].indexOf(name) >= 0 ? name : "dashboard";
+    view = ["sites", "listeners", "upstreams", "cache", "php", "phpsettings", "server", "logs", "config", "traffic", "users", "settings"].indexOf(name) >= 0 ? name : "dashboard";
     if ((view === "logs" || view === "config" || view === "users" || view === "settings") && role !== "admin") view = "dashboard"; // the raw files, logs and settings are for admins
     refreshBanner();
     document.querySelectorAll("[data-page]").forEach(function (p) { p.hidden = p.getAttribute("data-page") !== view; });
@@ -93,7 +93,7 @@
       var mine = a.getAttribute("data-view") === view || (view === "phpsettings" && a.getAttribute("data-view") === "php");
       if (mine) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
-    var loaders = { traffic: loadTraffic, sites: loadSites, listeners: loadListeners, settings: loadSettings, cache: loadCache, php: loadPHP, server: loadServer, logs: loadLogs, config: loadConfig, users: loadUsers, phpsettings: loadPhpSettings };
+    var loaders = { traffic: loadTraffic, sites: loadSites, listeners: loadListeners, upstreams: loadUpstreams, settings: loadSettings, cache: loadCache, php: loadPHP, server: loadServer, logs: loadLogs, config: loadConfig, users: loadUsers, phpsettings: loadPhpSettings };
     return (loaders[view] || loadDashboard)(arg);
   }
 
@@ -203,6 +203,7 @@
   var phpLabels = {};
   var defaultPHP = "";
   var listenerNames = [];
+  var upstreamNames = [];
   var TEMPLATE_NAMES = { static: "Static files", php: "PHP", wordpress: "WordPress", laravel: "Laravel", symfony: "Symfony", lphp: "LPHP", drupal: "Drupal", joomla: "Joomla", proxy: "Reverse proxy" };
   var TEMPLATE_NOTES = {
     static: "Serves the files of the web directory.",
@@ -223,6 +224,7 @@
       phpLabels = d.php_labels || {};
       defaultPHP = d.default_php || "";
       listenerNames = d.listeners || [];
+      upstreamNames = d.upstreams || [];
       var hint = $("site-hint");
       hint.textContent = d.hint || ""; hint.hidden = !d.hint;
       var admin = role === "admin";
@@ -244,7 +246,7 @@
         } else {
           tr.appendChild(el("td", TEMPLATE_NAMES[s.template || "static"] || s.template));
           tr.appendChild(el("td", (s.aliases || []).join(", ") || "-"));
-          tr.appendChild(el("td", s.template === "proxy" ? s.proxy_url : s.root));
+          tr.appendChild(el("td", s.template === "proxy" ? (s.proxy_group ? "group " + s.proxy_group : s.proxy_url) : s.root));
           tr.appendChild(el("td", (s.index || []).join(", ")));
           tr.appendChild(el("td", s.tls));
           var act = el("td"), box = el("div", null, "row-actions");
@@ -316,6 +318,13 @@
     if (!names.length) { var none = el("option", "(no php_backend in the configuration)"); none.value = ""; sel.appendChild(none); }
     setSel("f-php", s.php_backend || defaultPHP);
     $("f-proxy").value = s.proxy_url || "";
+    var gsel = $("f-group");
+    gsel.replaceChildren();
+    var one = el("option", "One address (type it below)"); one.value = ""; gsel.appendChild(one);
+    var groups = upstreamNames.slice();
+    if (s.proxy_group && groups.indexOf(s.proxy_group) < 0) groups.push(s.proxy_group);
+    groups.forEach(function (n) { var o = el("option", "Group " + n); o.value = n; gsel.appendChild(o); });
+    gsel.value = s.proxy_group || "";
     $("f-rate").value = s.rate_requests || 0;
     setSel("f-per", s.rate_per || "1s");
     $("f-burst").value = s.rate_burst || 0;
@@ -340,12 +349,15 @@
     $("f-root").required = t !== "proxy";
     $("f-php-wrap").hidden = !isPHP;
     $("f-proxy-wrap").hidden = t !== "proxy";
-    $("f-proxy").required = t === "proxy";
+    var grouped = $("f-group").value !== "";
+    $("f-proxy-one").hidden = grouped;
+    $("f-proxy").required = t === "proxy" && !grouped;
     $("f-root-wrap").hidden = !!editing || t === "proxy";
     if (!editing && isPHP && $("f-index").value === "index.html") $("f-index").value = "index.php, index.html";
     if (!editing && !isPHP && $("f-index").value === "index.php, index.html") $("f-index").value = "index.html";
   }
   $("f-template").addEventListener("change", showTemplate);
+  $("f-group").addEventListener("change", showTemplate);
 
   function advancedBody() {
     var ep = {};
@@ -356,7 +368,8 @@
     return {
       template: t,
       php_backend: $("f-php-wrap").hidden ? "" : $("f-php").value,
-      proxy_url: t === "proxy" ? $("f-proxy").value.trim() : "",
+      proxy_url: t === "proxy" && $("f-group").value === "" ? $("f-proxy").value.trim() : "",
+      proxy_group: t === "proxy" ? $("f-group").value : "",
       rate_requests: parseInt($("f-rate").value, 10) || 0,
       rate_per: $("f-per").value,
       rate_burst: parseInt($("f-burst").value, 10) || 0,
@@ -1038,6 +1051,162 @@
       if (!yes) return;
       api("DELETE", "/v1/listeners/" + encodeURIComponent(name))
         .then(function () { toast("Listener " + name + " deleted."); return loadListeners(); })
+        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
+  }
+
+  // ---- upstreams ----
+
+  var upstreamEditing = null; // the name of the group being changed, or null when adding
+  var upstreamBalances = { round_robin: "take turns", least_conn: "fewest requests", random: "random", ip_hash: "by visitor", uri_hash: "by path" };
+
+  function backendState(b) {
+    if (!b.live) return el("span", "not applied yet", "muted");
+    var txt = (b.live.healthy ? "up" : "down") + ", " + b.live.active + " running, " + b.live.requests + " requests" + (b.live.failures ? ", " + b.live.failures + " failed" : "");
+    return el("span", txt, b.live.healthy ? "ok" : "bad");
+  }
+
+  function loadUpstreams() {
+    return api("GET", "/v1/upstreams").then(function (data) {
+      var canEdit = role === "admin" && data.editable;
+      $("up-add").hidden = !canEdit;
+      if (!canEdit) closeUpstreamForm();
+      var rows = (data.upstreams || []).map(function (u) {
+        var servers = el("div");
+        (u.backends || []).forEach(function (b) {
+          var line = el("div"); line.appendChild(el("code", b.address)); line.appendChild(document.createTextNode(" ")); line.appendChild(backendState(b));
+          servers.appendChild(line);
+        });
+        var act = el("div", null, "row-actions");
+        if (u.source === "managed" && canEdit) {
+          var edit = el("button", "Edit", "btn btn-quiet");
+          edit.type = "button"; edit.setAttribute("aria-label", "Edit the group " + u.name);
+          edit.addEventListener("click", function () { openUpstreamForm(u); });
+          var del = el("button", "Delete", "btn btn-danger");
+          del.type = "button"; del.setAttribute("aria-label", "Delete the group " + u.name);
+          del.addEventListener("click", function () { deleteUpstream(u); });
+          act.appendChild(edit); act.appendChild(del);
+        } else if (u.source === "site") {
+          var a1 = el("a", "Sites page"); a1.href = "#sites"; act.appendChild(a1);
+        } else if (u.source === "config" && role === "admin") {
+          act.appendChild(el("span", "In a configuration file on the server", "muted"));
+        }
+        var made = { managed: "Here", site: "A proxy site", config: "A configuration file" }[u.source] || u.source;
+        return [u.name, servers, upstreamBalances[u.balance] || u.balance, (u.used_by || []).length ? u.used_by.join(", ") : "-", made, act];
+      });
+      fillRows("up-rows", rows, 6, "No groups yet. A group lets one site use several servers.");
+    }).catch(failed);
+  }
+
+  // backendRow adds one server line to the form and returns its address box.
+  function backendRow(b) {
+    b = b || {};
+    var row = el("div", null, "grid2");
+    row.style.gridTemplateColumns = "minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) auto";
+    row.style.alignItems = "end";
+    var a = el("input"); a.type = "text"; a.maxLength = 200; a.placeholder = "http://127.0.0.1:3000"; a.value = b.address || "";
+    a.spellcheck = false; a.setAttribute("aria-label", "Server address"); a.setAttribute("data-f", "address"); a.setAttribute("autocapitalize", "off");
+    var w = el("input"); w.type = "number"; w.min = 1; w.max = 1000; w.placeholder = "weight 1"; w.value = b.weight > 1 ? b.weight : ""; w.setAttribute("aria-label", "Weight"); w.setAttribute("data-f", "weight");
+    var m = el("input"); m.type = "number"; m.min = 1; m.placeholder = "no limit"; m.value = b.max_conns || ""; m.setAttribute("aria-label", "Most requests at once"); m.setAttribute("data-f", "max_conns");
+    var rm = el("button", "Remove", "btn btn-quiet"); rm.type = "button";
+    rm.addEventListener("click", function () { row.remove(); });
+    [a, w, m, rm].forEach(function (x) { row.appendChild(x); });
+    $("up-backends").appendChild(row);
+    return a;
+  }
+
+  function setNum(id, v) { $(id).value = v === undefined || v === null ? "" : v; }
+  function numOrNull(id) { var v = $(id).value.trim(); return v === "" ? null : parseInt(v, 10); }
+
+  function openUpstreamForm(u) {
+    var sp = u ? u.spec : null;
+    upstreamEditing = u ? u.name : null;
+    $("up-form-title").textContent = u ? "Edit " + u.name : "Add a group";
+    $("up-name").value = u ? u.name : ""; $("up-name").readOnly = !!u;
+    $("up-balance").value = (sp && sp.balance) || "round_robin";
+    $("up-backends").replaceChildren();
+    var list = sp && sp.backends && sp.backends.length ? sp.backends : [{}, {}];
+    list.forEach(function (b) { backendRow(b); });
+    var h = sp && sp.health_check;
+    $("up-health").checked = !!h;
+    $("up-hpath").value = (h && h.path) || ""; $("up-hinterval").value = (h && h.interval) || ""; $("up-htimeout").value = (h && h.timeout) || "";
+    setNum("up-hhealthy", h && h.healthy_threshold || ""); setNum("up-hunhealthy", h && h.unhealthy_threshold || "");
+    $("up-health-wrap").hidden = !h;
+    setNum("up-retries", sp ? sp.retries : ""); setNum("up-maxfails", sp ? sp.max_fails : "");
+    $("up-failtimeout").value = (sp && sp.fail_timeout) || ""; setNum("up-maxconns", sp && sp.max_conns || "");
+    $("up-connect").value = (sp && sp.connect_timeout) || ""; $("up-response").value = (sp && sp.response_timeout) || ""; $("up-idle").value = (sp && sp.idle_timeout) || "";
+    $("up-ca").value = (sp && sp.tls_ca) || "";
+    $("up-verify").checked = !(sp && sp.tls_verify === false);
+    $("up-errors").hidden = true;
+    $("up-form").hidden = false;
+    (u ? $("up-balance") : $("up-name")).focus();
+  }
+
+  function closeUpstreamForm() { $("up-form").hidden = true; upstreamEditing = null; }
+
+  function upstreamBody() {
+    var backends = [];
+    Array.prototype.forEach.call($("up-backends").children, function (row) {
+      var g = function (f) { return row.querySelector('[data-f="' + f + '"]').value.trim(); };
+      if (!g("address") && !g("weight") && !g("max_conns")) return; // an empty line
+      var b = { address: g("address") };
+      if (g("weight")) b.weight = parseInt(g("weight"), 10);
+      if (g("max_conns")) b.max_conns = parseInt(g("max_conns"), 10);
+      backends.push(b);
+    });
+    var body = { balance: $("up-balance").value, backends: backends };
+    var t = function (id, k) { var v = $(id).value.trim(); if (v) body[k] = v; };
+    t("up-connect", "connect_timeout"); t("up-response", "response_timeout"); t("up-idle", "idle_timeout"); t("up-failtimeout", "fail_timeout"); t("up-ca", "tls_ca");
+    var r = numOrNull("up-retries"); if (r !== null) body.retries = r;
+    var f = numOrNull("up-maxfails"); if (f !== null) body.max_fails = f;
+    var mc = numOrNull("up-maxconns"); if (mc !== null) body.max_conns = mc;
+    if (!$("up-verify").checked) body.tls_verify = false;
+    if ($("up-health").checked) {
+      var h = {};
+      if ($("up-hpath").value.trim()) h.path = $("up-hpath").value.trim();
+      if ($("up-hinterval").value.trim()) h.interval = $("up-hinterval").value.trim();
+      if ($("up-htimeout").value.trim()) h.timeout = $("up-htimeout").value.trim();
+      var hh = numOrNull("up-hhealthy"); if (hh !== null) h.healthy_threshold = hh;
+      var hu = numOrNull("up-hunhealthy"); if (hu !== null) h.unhealthy_threshold = hu;
+      body.health_check = h;
+    }
+    return body;
+  }
+
+  $("up-add").addEventListener("click", function () { openUpstreamForm(null); });
+  $("up-cancel").addEventListener("click", closeUpstreamForm);
+  $("up-addbackend").addEventListener("click", function () { backendRow().focus(); });
+  $("up-health").addEventListener("change", function () { $("up-health-wrap").hidden = !$("up-health").checked; });
+  $("up-verify").addEventListener("change", function () {
+    if ($("up-verify").checked) return;
+    ask("Turn off the certificate check? Anyone between LOTUS and the servers could then read and change the traffic. Use a certificate authority file for a private authority instead.", "Turn off").then(function (yes) { if (!yes) $("up-verify").checked = true; });
+  });
+
+  $("up-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var name = upstreamEditing || $("up-name").value.trim();
+    var btn = $("up-save");
+    btn.disabled = true; $("up-errors").hidden = true;
+    api("PUT", "/v1/upstreams/" + encodeURIComponent(name), upstreamBody()).then(function () {
+      toast(upstreamEditing ? "Group changed and applied." : "Group added and applied.");
+      closeUpstreamForm();
+      return loadUpstreams();
+    }).catch(function (e) {
+      if (e.status === 401) { signedOut(); return; }
+      var box = $("up-errors"); box.replaceChildren();
+      box.appendChild(el("div", e.message));
+      var list = e.data && e.data.diagnostics;
+      if (Array.isArray(list)) list.slice(0, 6).forEach(function (d) { box.appendChild(el("div", (d.where ? d.where + ": " : "") + d.message)); });
+      box.hidden = false;
+    }).then(function () { btn.disabled = false; });
+  });
+
+  function deleteUpstream(u) {
+    if ((u.used_by || []).length) { toast("The group " + u.name + " is used by " + u.used_by.join(", ") + ". Change those sites first.", "bad"); return; }
+    ask("Delete the group " + u.name + "? Its servers are not touched; no site sends requests to it.", "Delete").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/upstreams/" + encodeURIComponent(u.name))
+        .then(function () { toast("Group " + u.name + " deleted."); return loadUpstreams(); })
         .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
     });
   }

@@ -53,6 +53,17 @@ A listener is a place where the server accepts connections: a name, an address (
 - **Command line:** `lotus listener add [--https] [--http3] [--if-busy ADDRESS] NAME ADDRESS`, `lotus listener list`, `lotus listener remove NAME`; the same code and checks. `--if-busy` uses the second address when something else already holds the first (the installer's `127.0.0.1:80`, then `127.0.0.1:8080`).
 - **The default port.** There is no built-in default: `address` is required. The Windows installer makes the first listener with port 80, or 8080 when another program holds 80 (XAMPP's Apache, IIS), and `127.0.0.1` unless the wizard's box "Let other computers on the network connect" is ticked. The examples and the README use `127.0.0.1:8080` because a port above 1023 needs no privilege on Unix and rarely clashes with another server.
 
+## Upstreams (Upstreams page)
+
+A group is a set of backend servers that a proxy site sends requests to, like LiteSpeed's external apps or Nginx's `upstream`. The server side (balance methods, health checks, retries) is in `internal/proxy`; the page edits it.
+
+- **What a group has.** A name; servers (`http://host:port`, `https://host:port` or `unix:/path`, each with a weight and a limit on requests at once); a balance method (`round_robin` by weight, `least_conn`, `random` = the less loaded of two, `ip_hash`, `uri_hash`); an optional health check (path, interval, timeout, probes in a row); retries, failures before a server is left out and for how long, requests at once for the whole group, connect/response/idle timeouts; `tls_verify` (turning it off asks for confirmation) and a CA file. Empty fields use the server's defaults. Client certificates stay file-only.
+- **Where it lives.** `UpstreamSpec` in `ServerSpec.Upstreams` (`internal/sitefile/upstreams.go`), written to the managed server file `sites.d/00-lotus-server.conf` and applied by a reload; same save, check and undo as the other server settings. Names starting with `site-` are reserved for the group a proxy site with one URL makes for itself.
+- **Sites.** The proxy site form offers "One address" or a group (`proxy_group` in the site's spec; the site file then has no `upstream` block and `proxy "group"` in its route). A group that a site uses can't be deleted (the page and the API say which sites); a group written by hand or made by a proxy site is shown, not changed here.
+- **Live state.** `GET /v1/upstreams` joins the configuration files with `Server.UpstreamStatus` (up or down, requests running, requests, failures per server, since the group was made). A group not applied yet shows "not applied yet".
+- **API.** `GET /v1/upstreams` (any account), `PUT /v1/upstreams/{name}` and `DELETE /v1/upstreams/{name}` (admin). 422 for a bad value or an invalid configuration (undone), 409 for a group not made here or in use.
+- **Tested.** Unit tests (render and read back, validation, API incl. delete while used), and a real-binary and browser run: two backends, a proxy site on the group alternated between them, with one stopped every request went to the other and the page showed it down. Not tested: https backends with a private CA, `unix:` backends on the page, the health check taking a server out and back (only the proxy package tests cover it), `ip_hash`/`uri_hash` from the page.
+
 ## Settings (Settings page, admin role)
 
 The server's own settings, as typed forms instead of a raw `main.conf` editor. The Configuration page no longer lists or opens `main.conf` or the managed server file (`GET/PUT /v1/config/file?name=main.conf` answers 404): anyone who can write the main file can write a `php_backend` `command`, a program run as the service account (SYSTEM on Windows). It still edits the hand-written files in `sites.d`.
@@ -201,6 +212,9 @@ The password is asked twice without echo; `--password-stdin` and `--password-fil
 | `GET /v1/logs` | admin | `[{id, name}]` |
 | `GET /v1/logs/{id}?lines=200&filter=text` | admin | `{lines, size}` (404 for an id that is not listed) |
 | `GET /v1/config/files` | admin | `{files: [{name, size, managed}], max_size}` |
+| `GET /v1/upstreams` | any | `{upstreams: [{name, source, spec, balance, backends: [{address, live}], used_by}], editable, files_valid, balances}`; `source` is `managed`, `site` or `config` |
+| `PUT /v1/upstreams/{name}` | admin | the group as `UpstreamSpec`; `{ok, generation}`; 422 or 409 as above |
+| `DELETE /v1/upstreams/{name}` | admin | 409 if used by a site or not made here |
 | `GET /v1/settings` | admin | `{valid, editable, groups, restart_groups, sources, managed, effective, defaults, token_set}` |
 | `PUT /v1/settings/{group}` `{...}` | admin | `{ok, generation, restart_required, restart_items}`; 422 for a bad value or an invalid configuration (undone); 409 for a group written in a configuration file |
 | `DELETE /v1/settings/{group}` | admin | back to the defaults; 404 if not set here; 409 for `admin` |

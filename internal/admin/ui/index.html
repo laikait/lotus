@@ -14,6 +14,7 @@
     <a href="#dashboard" data-view="dashboard">Dashboard</a>
     <a href="#sites" data-view="sites">Sites</a>
     <a href="#listeners" data-view="listeners">Listeners</a>
+    <a href="#upstreams" data-view="upstreams">Upstreams</a>
     <a href="#traffic" data-view="traffic">Traffic</a>
     <a href="#cache" data-view="cache">Cache</a>
     <a href="#php" data-view="php">PHP</a>
@@ -115,8 +116,12 @@
         <select id="f-php"></select>
       </div>
       <div id="f-proxy-wrap" hidden>
-        <label for="f-proxy">Send requests to <span class="muted">(for example http://127.0.0.1:3000)</span></label>
+        <label for="f-group">Send requests to <span class="muted">(one address, or a group of servers made on the Upstreams page)</span></label>
+        <select id="f-group"></select>
+        <div id="f-proxy-one">
+        <label for="f-proxy">Address <span class="muted">(for example http://127.0.0.1:3000)</span></label>
         <input id="f-proxy" type="text" maxlength="200" spellcheck="false" autocapitalize="off" placeholder="http://127.0.0.1:3000">
+        </div>
       </div>
       <label for="f-tls">TLS</label>
       <select id="f-tls">
@@ -203,6 +208,65 @@
       <div class="actions">
         <button id="lis-save" class="btn" type="submit">Save and apply</button>
         <button id="lis-cancel" class="btn btn-quiet" type="button">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="upstreamspage" data-page="upstreams" hidden>
+    <div class="toolbar">
+      <h1>Upstreams</h1>
+      <span class="spacer"></span>
+      <button id="up-add" class="btn" type="button">Add group</button>
+    </div>
+    <table class="table">
+      <thead><tr><th>Group</th><th>Servers</th><th>Balance</th><th>Used by</th><th>Made</th><th>Actions</th></tr></thead>
+      <tbody id="up-rows"></tbody>
+    </table>
+    <p class="hint">A group is a set of servers that a proxy site sends its requests to. Requests are spread over the servers by the balance method; a server that fails or does not answer its health check is left out until it recovers, and a request that is safe to repeat is tried on another server. A change is applied at once. A proxy site with one address makes a group of its own, shown at the end of the list; it is changed on the Sites page. The state of each server is from the running server: it shows once a change has been applied.</p>
+
+    <form id="up-form" class="card form" hidden autocomplete="off">
+      <h2 id="up-form-title">Add a group</h2>
+      <div class="grid2">
+        <div><label for="up-name">Name <span class="muted">(sites pick it by this name)</span></label>
+          <input id="up-name" type="text" required maxlength="64" spellcheck="false" autocapitalize="off" placeholder="app"></div>
+        <div><label for="up-balance">Balance</label>
+          <select id="up-balance">
+            <option value="round_robin">Take turns, by weight (round_robin)</option>
+            <option value="least_conn">The one with the fewest requests (least_conn)</option>
+            <option value="random">The less busy of two random ones (random)</option>
+            <option value="ip_hash">The same visitor address to the same server (ip_hash)</option>
+            <option value="uri_hash">The same path to the same server (uri_hash)</option>
+          </select></div>
+      </div>
+      <label>Servers <span class="muted">(http://host:port, https://host:port or unix:/path; a higher weight gets more requests)</span></label>
+      <div id="up-backends"></div>
+      <div class="actions"><button id="up-addbackend" class="btn btn-quiet" type="button">Add a server</button></div>
+      <label class="check"><input id="up-health" type="checkbox"> Check the servers regularly <span class="muted">(a server that fails is left out until it answers again)</span></label>
+      <div id="up-health-wrap" class="grid2" hidden>
+        <div class="field"><label for="up-hpath">Path to request</label><input id="up-hpath" type="text" maxlength="100" placeholder="/healthz" spellcheck="false" autocapitalize="off"><div class="field-hint">Empty: only try to connect. A status from 200 to 399 is healthy.</div></div>
+        <div class="field"><label for="up-hinterval">Time between checks</label><input id="up-hinterval" type="text" maxlength="10" placeholder="10s"></div>
+        <div class="field"><label for="up-htimeout">Time a check may take</label><input id="up-htimeout" type="text" maxlength="10" placeholder="3s"></div>
+        <div class="field"><label for="up-hhealthy">Good checks in a row to bring a server back</label><input id="up-hhealthy" type="number" min="1" max="20" placeholder="2"></div>
+        <div class="field"><label for="up-hunhealthy">Failed checks in a row to take a server out</label><input id="up-hunhealthy" type="number" min="1" max="20" placeholder="3"></div>
+      </div>
+      <details class="advanced">
+        <summary>More settings</summary>
+        <div class="grid2">
+          <div class="field"><label for="up-retries">Other servers to try after a failure</label><input id="up-retries" type="number" min="0" max="10" placeholder="1"><div class="field-hint">Only requests that are safe to repeat are tried again; a POST that reached a server never is.</div></div>
+          <div class="field"><label for="up-maxfails">Failures before a server is left out</label><input id="up-maxfails" type="number" min="0" max="1000" placeholder="3"><div class="field-hint">0 turns this off.</div></div>
+          <div class="field"><label for="up-failtimeout">How long it stays out, and the window failures are counted in</label><input id="up-failtimeout" type="text" maxlength="10" placeholder="10s"></div>
+          <div class="field"><label for="up-maxconns">Most requests at once for the whole group</label><input id="up-maxconns" type="number" min="1" placeholder="no limit"><div class="field-hint">More get "503 busy" at once.</div></div>
+          <div class="field"><label for="up-connect">Time to connect</label><input id="up-connect" type="text" maxlength="10" placeholder="5s"></div>
+          <div class="field"><label for="up-response">Time to wait for a response</label><input id="up-response" type="text" maxlength="10" placeholder="60s"></div>
+          <div class="field"><label for="up-idle">Time an unused connection is kept</label><input id="up-idle" type="text" maxlength="10" placeholder="90s"></div>
+          <div class="field"><label for="up-ca">Certificate authority file for https servers</label><input id="up-ca" type="text" maxlength="500" placeholder="C:/certs/internal-ca.pem" spellcheck="false"><div class="field-hint">For a private authority. Empty: the system list.</div></div>
+        </div>
+        <label class="check"><input id="up-verify" type="checkbox" checked> Check the certificate of https servers <span class="muted">(turning this off lets anyone between LOTUS and the server read and change the traffic)</span></label>
+      </details>
+      <div id="up-errors" class="error" role="alert" hidden></div>
+      <div class="actions">
+        <button id="up-save" class="btn" type="submit">Save and apply</button>
+        <button id="up-cancel" class="btn btn-quiet" type="button">Cancel</button>
       </div>
     </form>
   </section>
