@@ -28,6 +28,7 @@ import (
 type stopRequest struct {
 	graceful bool
 	timeout  time.Duration
+	restart  bool // exit with exitRestart afterwards, so that a service manager starts the server again
 }
 
 // app is a running server plus what is needed to reload and control it. It

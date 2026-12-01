@@ -70,7 +70,16 @@
   <div id="restart-banner" class="notice banner" role="status" hidden>
     <strong>Restart the LOTUS service to apply these settings:</strong>
     <ul id="restart-items"></ul>
-    <span class="muted">Everything else is already applied. Windows: Start Menu, Restart LOTUS, or <code>Restart-Service LOTUS</code> in an Administrator shell. Linux: <code>systemctl restart lotus</code>. The admin page is unavailable for a moment.</span>
+    <span class="muted">Everything else is already applied. The admin page is unavailable for a moment.</span>
+    <button id="restart-now" class="btn btn-danger" type="button" hidden>Restart now</button>
+    <span id="restart-hand" class="muted" hidden>Restart by hand: Windows: Start Menu, Restart LOTUS, or <code>Restart-Service LOTUS</code> in an Administrator shell. Linux: <code>systemctl restart lotus</code>.</span>
+  </div>
+  <div id="restarting" class="overlay" role="alertdialog" aria-live="assertive" aria-labelledby="restarting-title" hidden>
+    <div class="card">
+      <h2 id="restarting-title">Restarting LOTUS...</h2>
+      <progress aria-label="Restarting"></progress>
+      <p id="restarting-text" class="hint">Running requests are finished first. This page comes back by itself and you sign in again.</p>
+    </div>
   </div>
 
   <section id="dash" data-page="dashboard" hidden>
@@ -139,12 +148,20 @@
         <select id="f-php"></select>
       </div>
       <div id="f-proxy-wrap" hidden>
-        <label for="f-group">Send requests to <span class="muted">(one address, or a group of servers made on the Load Balancer page)</span></label>
-        <select id="f-group"></select>
-        <div id="f-group-info" class="hint" hidden></div>
+        <label for="f-proxy-mode">Send requests to</label>
+        <select id="f-proxy-mode">
+          <option value="ip">Static IP</option>
+          <option value="group">Load Balancer</option>
+        </select>
         <div id="f-proxy-one">
-        <label for="f-proxy">Address <span class="muted">(for example http://127.0.0.1:3000)</span></label>
-        <input id="f-proxy" type="text" maxlength="200" spellcheck="false" autocapitalize="off" placeholder="http://127.0.0.1:3000">
+          <label for="f-proxy">Address <span class="muted">(for example http://127.0.0.1:3000)</span></label>
+          <input id="f-proxy" type="text" maxlength="200" spellcheck="false" autocapitalize="off" placeholder="http://127.0.0.1:3000">
+        </div>
+        <div id="f-proxy-group" hidden>
+          <label for="f-group">Load Balancer group <span class="muted">(made on the Load Balancer page)</span></label>
+          <select id="f-group"></select>
+          <div id="f-group-info" class="hint" hidden></div>
+          <div id="f-group-none" class="hint" hidden>No group yet. <a href="#upstreams">Make one on the Load Balancer page</a>, then pick it here.</div>
         </div>
       </div>
       <div id="f-cache-wrap" hidden>
@@ -606,6 +623,12 @@
       <h2>Configuration</h2>
       <p>Load the configuration files again without stopping the server. Nothing changes if the files have a mistake.</p>
       <button id="server-reload" class="btn" type="button">Reload configuration</button>
+    </div>
+    <div class="card form" id="restart-card" data-admin>
+      <h2>Restart</h2>
+      <p>Stop LOTUS and start it again. Requests that are running finish first. Some settings (server limits, runtime, the admin listener, certificate setup) only apply after a restart. The admin page is unavailable for a few seconds and you sign in again.</p>
+      <button id="server-restart" class="btn btn-danger" type="button" hidden>Restart LOTUS</button>
+      <p id="restart-manual" class="hint" hidden>This LOTUS was not started by a service manager, so nothing would start it again. Restart it by hand: Windows: Start Menu, Restart LOTUS, or <code>Restart-Service LOTUS</code> in an Administrator shell; Linux: <code>systemctl restart lotus</code>.</p>
     </div>
     <div class="card form" id="https-card" data-admin>
       <h2>HTTPS</h2>

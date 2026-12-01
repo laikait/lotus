@@ -38,6 +38,7 @@ type Options struct {
 	PHP        func() []PHPPool                // the managed php-cgi pools; nil: none
 	PHPInstall PHPInstaller                    // installs and configures PHP versions; nil: no such page
 	PHPRestart func(string) bool               // replace the processes of the pool with this name; false: no such pool; nil: not offered
+	Restart    func() error                    // restart the whole service (it returns at once); nil: not offered (nothing would start LOTUS again)
 	Traffic    func() Traffic                  // running totals for the live traffic page; nil: none
 	Upstreams  func() map[string][]BackendLive // the running state of every backend, by upstream name; nil: none
 	Logs       func() []LogSource              // the log files that can be shown; nil: none
@@ -128,7 +129,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/logout", s.auth(RoleViewer, s.logout))
 	mux.HandleFunc("GET /v1/session", s.auth(RoleViewer, s.sessionInfo))
 	mux.HandleFunc("GET /v1/status", s.auth(RoleViewer, func(w http.ResponseWriter, r *http.Request, _ *session) {
-		writeJSON(w, http.StatusOK, s.opts.Backend.Status())
+		writeJSON(w, http.StatusOK, struct {
+			control.Status
+			CanRestart bool `json:"can_restart"`
+		}{s.opts.Backend.Status(), s.opts.Restart != nil})
 	}))
 	mux.HandleFunc("GET /v1/health", s.auth(RoleViewer, func(w http.ResponseWriter, r *http.Request, _ *session) {
 		writeJSON(w, http.StatusOK, s.opts.Backend.Health())
@@ -140,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, s.opts.Backend.Certificates())
 	}))
 	mux.HandleFunc("POST /v1/reload", s.auth(RoleAdmin, s.reload))
+	mux.HandleFunc("POST /v1/server/restart", s.auth(RoleAdmin, s.serverRestart))
 	mux.HandleFunc("POST /v1/certs/renew", s.auth(RoleAdmin, s.certRenew))
 	mux.HandleFunc("GET /v1/cache", s.auth(RoleViewer, s.cacheStatus))
 	mux.HandleFunc("POST /v1/cache/purge", s.auth(RoleAdmin, s.cachePurge))

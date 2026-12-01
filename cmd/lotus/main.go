@@ -123,8 +123,8 @@ Commands:
   cache purge [--zone NAME] [--host HOST] (--path PATH | --prefix PREFIX | --all)
                               Remove stored responses from a cache zone
   logs reopen                 Reopen the log files (after log rotation)
-  service unit|install|uninstall [--config FILE] [--user NAME]
-                              Print or install the systemd unit, rc.d script or Windows service
+  service unit|install|uninstall|restart [--config FILE] [--user NAME]
+                              Print or install the systemd unit, rc.d script or Windows service; restart the Windows service
   compat htaccess check [--json] [--all] <file>
                               Report which directives of a .htaccess file LOTUS can apply
   compat nginx convert [--json] [--all] [-o file [--force]] <nginx.conf>

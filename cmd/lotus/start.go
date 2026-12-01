@@ -26,6 +26,7 @@ import (
 const (
 	exitNotSupported = 6  // the configuration uses a feature that isn't implemented yet
 	exitRuntime      = 10 // the server could not start, or stopped because of an error
+	exitRestart      = 11 // the web admin asked for a restart: the server stopped on purpose and a service manager starts it again
 )
 
 // shutdownTimeout is how long running requests get to finish on shutdown.
@@ -186,6 +187,9 @@ wait:
 			break wait
 		case req := <-a.stop:
 			graceful, timeout = req.graceful, req.timeout
+			if req.restart {
+				code = exitRestart
+			}
 			log.Info("stop requested through the control channel", "graceful", graceful, "timeout", timeout.String())
 			break wait
 		case err := <-srv.Errors():

@@ -12,12 +12,14 @@ import (
 const serviceUsage = `usage: lotus service unit [--config FILE] [--user NAME] [--binary PATH]
        lotus service install [--config FILE] [--user NAME] [--binary PATH] [--force]
        lotus service uninstall
+       lotus service restart
 
 unit      prints the service definition for this system (a systemd unit on Linux, an
           rc.d script on FreeBSD)
 install   Linux: writes /etc/systemd/system/lotus.service. Windows: registers the LOTUS
           service (starts at boot, restarts on failure)
 uninstall removes what install made
+restart stops the Windows service and starts it again (Administrator shell)
 
 install and uninstall need root (Linux) or an administrator (Windows). Neither starts
 the service: they print the command that does.`
@@ -66,6 +68,8 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 		return serviceInstall(p, *force, stdout, stderr)
 	case "uninstall":
 		return serviceUninstall(stdout, stderr)
+	case "restart":
+		return serviceRestart(stdout, stderr)
 	}
 	fmt.Fprintln(stderr, serviceUsage)
 	return exitUsage

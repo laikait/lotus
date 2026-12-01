@@ -2,6 +2,7 @@ package admin
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/laikait/lotus/internal/control"
 )
@@ -114,6 +115,26 @@ func (s *Server) cachePurge(w http.ResponseWriter, r *http.Request, sess *sessio
 	}
 	s.log.Info("cache purged", "zone", b.Zone, "host", b.Host, "path", b.Path, "prefix", b.Prefix, "all", b.All, "removed", n, "user", sess.user, "ip", remote(r))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "purged": n})
+}
+
+// restartDelay is how long the answer has to get out before the restart starts.
+const restartDelay = 500 * time.Millisecond
+
+// serverRestart restarts the whole service: running requests finish, then LOTUS starts again. It is offered only when
+// something will start LOTUS again (a service manager); the answer is sent first.
+func (s *Server) serverRestart(w http.ResponseWriter, r *http.Request, sess *session) {
+	if s.opts.Restart == nil {
+		writeError(w, http.StatusConflict, "this LOTUS was not started by a service manager, so nothing would start it again: restart it by hand")
+		return
+	}
+	s.log.Warn("restart requested", "user", sess.user, "ip", remote(r))
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+	restart := s.opts.Restart
+	time.AfterFunc(restartDelay, func() {
+		if err := restart(); err != nil {
+			s.log.Error("restart failed", "error", err)
+		}
+	})
 }
 
 func (s *Server) reopenLogs(w http.ResponseWriter, r *http.Request, sess *session) {

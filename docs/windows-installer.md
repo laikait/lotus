@@ -59,7 +59,7 @@ On an upgrade, `main.conf` is not replaced and the two commands above are skippe
 - **Check it:** `lotus config validate C:\Program Files\Lotus\main.conf`
 - **Add a site:** `lotus site add example.com --root C:/www/example --aliases www.example.com` (makes `C:\Program Files\Lotus\sites.d\example.com.conf`); `lotus site list`, `lotus site remove example.com`. Then reload.
 - **Apply it without a restart:** `lotus reload` (from an Administrator shell, because the service runs as SYSTEM)
-- **Start, stop, restart:** the Start Menu entries, or `Start-Service LOTUS`, `Stop-Service LOTUS`, `Restart-Service LOTUS` in an Administrator PowerShell, or `services.msc`.
+- **Start, stop, restart:** the Restart button of the web admin's Server page, `lotus service restart`, the Start Menu entries, or `Start-Service LOTUS`, `Stop-Service LOTUS`, `Restart-Service LOTUS` in an Administrator PowerShell, or `services.msc`.
 
 ## Change the installer
 

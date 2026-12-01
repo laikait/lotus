@@ -60,17 +60,60 @@
 
   // The restart notice: what the files ask for that only a restart of the service applies. It comes from the status,
   // so it stays until the service has restarted, whichever page is open and whoever is signed in.
+  var canRestart = false;
+
   function showRestartBanner(items) {
     var ul = $("restart-items");
     ul.replaceChildren();
     (items || []).forEach(function (i) { ul.appendChild(el("li", i)); });
     $("restart-banner").hidden = !(items && items.length);
+    $("restart-now").hidden = !(canRestart && role === "admin");
+    $("restart-hand").hidden = canRestart;
   }
 
   function refreshBanner() {
     if (!csrf) return Promise.resolve();
-    return api("GET", "/v1/status").then(function (s) { showRestartBanner(s.restart_required); }).catch(function () {});
+    return api("GET", "/v1/status").then(function (s) { canRestart = !!s.can_restart; showRestartBanner(s.restart_required); showRestartCard(); }).catch(function () {});
   }
+
+  function showRestartCard() {
+    $("server-restart").hidden = !canRestart || role !== "admin";
+    $("restart-manual").hidden = canRestart;
+  }
+
+  // Restart the service: ask, send the request, then wait until the admin answers again and load the page anew (the
+  // sessions are in memory, so the sign-in page shows).
+  function restartService() {
+    ask("Restart LOTUS? Running requests finish first, then the service starts again. This page is unavailable for a few seconds and you sign in again.", "Restart").then(function (yes) {
+      if (!yes) return;
+      api("POST", "/v1/server/restart").then(function () {
+        $("restarting").hidden = false;
+        $("restarting-title").textContent = "Restarting LOTUS...";
+        var started = Date.now();
+        function poll() {
+          fetch("/v1/health", { cache: "no-store" }).then(function (r) {
+            // The new process has no sessions, so it answers 401; the old one answers 200 until it stops.
+            if (r.status === 401) { location.reload(); return; }
+            again();
+          }).catch(again);
+        }
+        function again() {
+          if (Date.now() - started > 90000) {
+            $("restarting-title").textContent = "LOTUS did not come back";
+            $("restarting-text").textContent = "It has not answered for 90 seconds. Check the service: on Windows run Get-Service LOTUS and read the log in the logs folder of the LOTUS program folder; on Linux run systemctl status lotus.";
+            return;
+          }
+          setTimeout(poll, 1000);
+        }
+        setTimeout(poll, 1000);
+      }).catch(function (e) {
+        if (e.status === 401) { signedOut(); return; }
+        toast(e.message, "bad");
+      });
+    });
+  }
+  $("restart-now").addEventListener("click", restartService);
+  $("server-restart").addEventListener("click", restartService);
 
   // The menu is a drawer on a narrow screen: the button opens it; a link, the dimmed page or Esc close it.
   function closeDrawer() {
@@ -348,11 +391,11 @@
     $("f-proxy").value = s.proxy_url || "";
     var gsel = $("f-group");
     gsel.replaceChildren();
-    var one = el("option", "One address (type it below)"); one.value = ""; gsel.appendChild(one);
     var groups = upstreamNames.slice();
     if (s.proxy_group && groups.indexOf(s.proxy_group) < 0) groups.push(s.proxy_group);
-    groups.forEach(function (n) { var o = el("option", "Group " + n); o.value = n; gsel.appendChild(o); });
-    gsel.value = s.proxy_group || "";
+    groups.forEach(function (n) { var o = el("option", n); o.value = n; gsel.appendChild(o); });
+    gsel.value = s.proxy_group || (groups.length ? groups[0] : "");
+    setSel("f-proxy-mode", s.proxy_group ? "group" : "ip");
     var csel = $("f-cachezone");
     csel.replaceChildren();
     var nocache = el("option", "No cache"); nocache.value = ""; csel.appendChild(nocache);
@@ -385,13 +428,16 @@
     $("f-root").required = t !== "proxy";
     $("f-php-wrap").hidden = !isPHP;
     $("f-proxy-wrap").hidden = t !== "proxy";
-    var grouped = $("f-group").value !== "";
+    var grouped = $("f-proxy-mode").value === "group";
     $("f-proxy-one").hidden = grouped;
-    var gi = $("f-group-info"), g = upstreamInfo[$("f-group").value];
-    gi.hidden = !grouped;
-    gi.textContent = !grouped ? "" : g
+    $("f-proxy-group").hidden = !grouped;
+    var gv = $("f-group").value, gi = $("f-group-info"), g = upstreamInfo[gv];
+    $("f-group-none").hidden = !grouped || upstreamNames.length > 0 || !!gv;
+    gi.hidden = !grouped || !gv;
+    gi.textContent = !grouped || !gv ? "" : g
       ? "Requests are spread over " + g.servers.length + " server" + (g.servers.length === 1 ? "" : "s") + " (" + g.balance.replace("_", " ") + "): " + g.servers.join(", ") + ". Change the group on the Load Balancer page."
       : "The servers of this group are set on the Load Balancer page.";
+    $("f-group").required = t === "proxy" && grouped;
     $("f-proxy").required = t === "proxy" && !grouped;
     var cacheable = isPHP || t === "proxy", zoned = $("f-cachezone").value !== "";
     $("f-cache-wrap").hidden = !cacheable;
@@ -405,6 +451,7 @@
   }
   $("f-template").addEventListener("change", showTemplate);
   $("f-group").addEventListener("change", showTemplate);
+  $("f-proxy-mode").addEventListener("change", showTemplate);
   $("f-cachezone").addEventListener("change", showTemplate);
 
   function advancedBody() {
@@ -416,8 +463,8 @@
     return {
       template: t,
       php_backend: $("f-php-wrap").hidden ? "" : $("f-php").value,
-      proxy_url: t === "proxy" && $("f-group").value === "" ? $("f-proxy").value.trim() : "",
-      proxy_group: t === "proxy" ? $("f-group").value : "",
+      proxy_url: t === "proxy" && $("f-proxy-mode").value === "ip" ? $("f-proxy").value.trim() : "",
+      proxy_group: t === "proxy" && $("f-proxy-mode").value === "group" ? $("f-group").value : "",
       cache_zone: $("f-cache-wrap").hidden ? "" : $("f-cachezone").value,
       cache_ttl: $("f-cache-wrap").hidden || $("f-cachezone").value === "" ? "" : $("f-cachettl").value.trim(),
       cache_stale: $("f-cache-wrap").hidden || $("f-cachezone").value === "" ? "" : $("f-cachestale").value.trim(),
@@ -1856,6 +1903,8 @@
   function loadServer() {
     var admin = role === "admin";
     ["server-reload", "server-logs"].forEach(function (id) { $(id).disabled = !admin; });
+    $("restart-card").hidden = !admin;
+    showRestartCard();
     $("https-card").hidden = !admin;
     if (!admin) return Promise.resolve();
     return api("GET", "/v1/https").then(function (d) {
