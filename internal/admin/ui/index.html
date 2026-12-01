@@ -293,7 +293,7 @@
       <div id="up-backends"></div>
       <p class="hint">Weight is the share of requests a server gets compared with the others: weights 3 and 1 send three of every four requests to the first one. Empty means 1. "Most requests at once" caps how many requests may run on that server together; when it is full, new requests go to the other servers. Empty means no limit.</p>
       <div class="actions"><button id="up-addbackend" class="btn btn-quiet" type="button">Add a server</button></div>
-      <label class="check"><input id="up-health" type="checkbox"> Check the servers regularly <span class="muted">(a server that fails is left out until it answers again)</span></label>
+      <label class="check"><input id="up-health" type="checkbox"> Check the servers regularly <span class="muted">(a server that does not answer is shown as down and left out until it answers again. Without this, a server that is down is only noticed when a request to it fails.)</span></label>
       <div id="up-health-wrap" class="grid2" hidden>
         <div class="field"><label for="up-hpath">Path to request</label><input id="up-hpath" type="text" maxlength="100" placeholder="/healthz" spellcheck="false" autocapitalize="off"><div class="field-hint">Empty: only try to connect. A status from 200 to 399 is healthy.</div></div>
         <div class="field"><label for="up-hinterval">Time between checks</label><input id="up-hinterval" type="text" maxlength="10" placeholder="10s"></div>

@@ -11,9 +11,13 @@ import (
 
 // Active health checking: every Interval each backend is probed, with an HTTP
 // request to Path (any status from 200 to 399 is healthy) or, without a path,
-// a TCP connection. A backend changes state only after several results in a
-// row (Unhealthy failures to go down, Healthy successes to come back), so one
-// slow answer doesn't flap it. All backends start out healthy.
+// a TCP connection. The first probe, which runs as soon as the upstream is made,
+// decides at once: a backend that does not answer it is down from then on, one
+// that answers is up. After that a backend changes state only after several
+// results in a row (Unhealthy failures to go down, Healthy successes to come
+// back), so one slow answer doesn't flap it. Until the first probe has finished
+// a backend counts as healthy (nothing is known yet) and the status says it is
+// not checked.
 
 func (u *Upstream) healthLoop(b *backend) {
 	defer u.wg.Done()
@@ -21,10 +25,6 @@ func (u *Upstream) healthLoop(b *backend) {
 	interval := h.Interval
 	if interval <= 0 {
 		interval = 10 * time.Second
-	}
-	// Don't probe all backends at the same instant.
-	if !sleep(u.stop, time.Duration(rand.Int64N(int64(interval/4)+1))) {
-		return
 	}
 	need := func(n, def int) int {
 		if n <= 0 {
@@ -34,22 +34,31 @@ func (u *Upstream) healthLoop(b *backend) {
 	}
 	healthy, unhealthy := need(h.Healthy, 2), need(h.Unhealthy, 3)
 	okRun, badRun := 0, 0
+	first := true
 	for {
 		if u.probe(b) == nil {
 			okRun, badRun = okRun+1, 0
-			if b.probeDown.Load() && okRun >= healthy {
+			if b.probeDown.Load() && (first || okRun >= healthy) {
 				b.probeDown.Store(false)
-				u.log.Info("backend is healthy again", "backend", b.spec.Address)
+				if !first {
+					u.log.Info("backend is healthy again", "backend", b.spec.Address)
+				}
 			}
 		} else {
 			okRun, badRun = 0, badRun+1
-			if !b.probeDown.Load() && badRun >= unhealthy {
+			if !b.probeDown.Load() && (first || badRun >= unhealthy) {
 				b.probeDown.Store(true)
-				u.log.Warn("backend failed its health checks", "backend", b.spec.Address)
+				if first {
+					u.log.Warn("backend failed its first health check", "backend", b.spec.Address)
+				} else {
+					u.log.Warn("backend failed its health checks", "backend", b.spec.Address)
+				}
 			}
 		}
 		b.probed.Store(true)
-		if !sleep(u.stop, interval) {
+		first = false
+		// A little jitter, so the probes of the backends do not all fall on the same instant after the first round.
+		if !sleep(u.stop, interval-time.Duration(rand.Int64N(int64(interval/10)+1))) {
 			return
 		}
 	}

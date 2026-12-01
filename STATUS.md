@@ -3,7 +3,7 @@
 Written 2026-11-28 from `git log`, `CLAUDE.md` and `docs/roadmap/1.0-checklist.md`, **not from a work session**: the recent sessions were on ATLAS and LBM. Items marked "unknown" need the owner.
 
 ## What this is
-**LOTUS** (Laika Optimized Transport & Unified Server): a web server written in Go (module `github.com/laikait/lotus`, binary `lotus`, `.conf` files, Apache-2.0). It targets PHP and shared hosting and migration from Apache/Nginx. Linux is Tier 1; FreeBSD and Windows are Tier 2. Never write "LWS" or "Laika Web Server".
+**LOTUS** (Laika Optimized Transport & Unified Server): a web server written in Go (module `github.com/laikait/lotus`, binary `lotus`, `.conf` files, LOTUS Licence: source-available, free for personal use and up to five business sites). It targets PHP and shared hosting and migration from Apache/Nginx. Linux is Tier 1; FreeBSD and Windows are Tier 2. Never write "LWS" or "Laika Web Server".
 
 ## Current Goal
 Reach the **1.0 core server**. The checklist (2026-11-25) counts 9 criteria done, 10 partial, 2 missing. The latest work (all 2026-11-26) is the **web admin and the Windows install**, to make LOTUS usable as a panel-managed server.

@@ -18,7 +18,7 @@ LOTUS is a web server written in Go: module `github.com/laikait/lotus`, binary `
 - PHP on Windows through a managed `php-cgi` pool run by LOTUS.
 - A `.htaccess` subset; Nginx `location` precedence for routing.
 - Extensions: Wasm (wazero) plus out-of-process.
-- ACME through certmagic. Licence Apache-2.0.
+- ACME through certmagic. Licence: **the LOTUS Licence** (own, source-available; see below). It was Apache-2.0 until 0.1.22.
 - Windows paths: program `C:\Program Files\Lotus`, config `C:\Program Files\Lotus\main.conf`, web directory `C:\www\public_html` (new sites `C:\www\<site>`). Linux: config `/etc/lotus/main.conf`, binary `/usr/local/bin/lotus`, web directory `/var/www/public_html` (new sites `/var/www/<site>`; to be created by the future `.deb`/`.rpm`).
 
 Documents: `docs/architecture/`, `docs/configuration/` (generated directive reference in `docs/configuration/directives/`, made by `make docs`), `docs/roadmap/1.0-checklist.md` (what 1.0 still needs), `docs/benchmarks.md`, `docs/windows-installer.md`, `docs/code-signing.md`.
@@ -70,6 +70,14 @@ The owner asked for a LOTUS restart button (this **supersedes** the earlier "ban
 ## Empty PHP error responses (2026-12-01)
 
 The owner saw Chrome's own "This page isn't working, HTTP ERROR 500" on a PHP site: the script died with a fatal error (`display_errors` off) and sent a 500 with no body, which `relayPHP` passed through, so LOTUS's error page never showed. Fixed in `internal/server/php.go`: an error status with no output gets `rt.status` (the default page or the site's `error_pages`) and a log line with PHP's stderr. Tested: unit test, a real XAMPP php-cgi with a fatal script (500 page for a browser, plain 500 for `Accept: application/json`, log has the PHP message). **Not done:** the same for an empty 4xx/5xx from a proxied backend.
+
+## The LOTUS Licence (2026-12-01)
+
+The owner wanted their own licence. Decisions: **free for personal use** (any number of sites) and for non-production use; a **business may run up to 5 sites free** (changed from 1 on 2026-12-01 at the owner's request), more needs a commercial licence; selling LOTUS or offering it as a hosted product needs a commercial licence; **one licence for all of LOTUS** (so not OSI-approved: say "source-available", never "open source"); **SignPath code signing dropped** (OSI only); **new releases only**: versions up to the last Apache release (`[[last Apache version]]`, to be tagged by the owner before committing) stay Apache-2.0. Written: `LICENSE` (LOTUS Licence 1.0, a draft with `[[...]]` blanks: legal name and address, licensing contact, liability amount, governing law and courts, last Apache version), `LICENSE-APACHE-2.0` (the old text), `THIRD_PARTY_NOTICES.md` (generated from the module cache: Go, 19 modules, all MIT/BSD/Apache/CC0; they require their notices to ship), installer and `scripts/release.sh` include all three, README/GOVERNANCE/STATUS/AGENT updated, `docs/licence-review.md` (what a lawyer must check). **Not done:** a lawyer's review (required before selling or publishing under it), the commercial licence agreement and price, any technical site limit or licence-key check (the 5-site rule is a legal term only; nothing in the code counts sites), the Windows installer wizard run (it shows `LICENSE` and asks to accept), a paid code-signing certificate. The technical specification still says Apache-2.0 (the owner's document, left as is).
+
+## Load Balancer showed a down server as "up" (2026-12-01)
+
+The owner saw "up, 0 running, 0 requests" for servers that were down, on the first visit and after adding or editing a server. Cause (reproduced on the real binary: dead port `healthy:true, checked:true` for ~20 s): `healthLoop` set `probed` after the first probe but took a backend out only after `unhealthy_threshold` (3) failures one `interval` (10 s) apart; and every reload builds new upstreams (state per generation), so it happened again after each change. Fix: **the first probe decides at once** and runs immediately (`internal/proxy/health.go`), later probes use the thresholds; new groups on the form start with "Check the servers regularly" ticked. Tested: unit tests (first probe, no flapping after), real binary (dead server DOWN on the first look and immediately after an edit), the page in the browser. **Not done:** carrying health and counters across reloads (the page shows "checking..." briefly after each change and counters restart at 0).
 
 ## State at the last session (2026-11-26)
 

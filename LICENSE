@@ -1,202 +1,167 @@
+LOTUS LICENCE
+Version 1.0
 
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
+Copyright (c) 2026 Laika IT, 173/3, Senbari Road, Mymensingh-2200,
+Bangladesh.
+All rights are reserved except those this licence grants.
 
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+This is a source-available licence. It is not an open-source licence.
 
-   1. Definitions.
+In short (the numbered terms below are what counts):
 
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
+  - Personal use is free, for any number of sites.
+  - Development, testing and evaluation (nothing real visitors use) is free.
+  - A business, organisation or anyone earning money may run up to FIVE
+    sites for free.
+  - More than five sites in business use need a commercial licence from us.
+  - You may not sell LOTUS itself, or offer it as a hosted product, without
+    a commercial licence.
 
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
 
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
+1. DEFINITIONS
 
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
+"Software" means the LOTUS web server program, its source code, its
+documentation, its example configuration and its installer, in the versions
+released under this licence.
 
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
+"Licensor" means Laika IT, 173/3, Senbari Road, Mymensingh-2200, Bangladesh.
 
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
+"You" means the person or organisation that uses the Software.
 
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
+"Site" means one "site" block of the LOTUS configuration, together with all
+its aliases: one primary host name. A site that LOTUS serves for someone else
+(a client, a customer, a tenant) is a Site of its own. Sites are counted in
+total across every server, installation and configuration file that You, or
+an organisation You belong to or control, operate.
 
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
+"Personal Use" means use by an individual for themselves: learning, hobby
+projects, a personal website or blog that earns no money, and teaching or
+research at a school or university. It does not include use by or for a
+company, a public body or any other organisation, or use that earns money.
 
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
+"Non-Production Use" means development, testing, evaluation and continuous
+integration, where the Software does not serve real visitors.
 
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
+"Business Use" means every use that is neither Personal Use nor Non-Production
+Use, including use by or for a company or other organisation, use to host
+sites for clients, and use for a site that earns money (sales, advertising,
+subscriptions).
 
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
+"Commercial Licence" means a written licence from the Licensor that allows
+more than this licence does.
 
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
 
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
+2. FREE USE
 
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
+You may use the Software without payment:
 
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
+  (a) for Personal Use, for any number of Sites;
+  (b) for Non-Production Use, for any number of Sites;
+  (c) for Business Use, for at most FIVE Sites in total.
 
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
 
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
+3. COMMERCIAL LICENCE
 
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
+Business Use of more than five Sites needs a Commercial Licence. Until You
+have one, You must not use the Software for more than five Sites in Business
+Use.
+This includes running LOTUS for clients: each client's site is a Site.
 
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
+To ask for a Commercial Licence write to [[licensing contact: support@laikait.com]]. A Commercial Licence also covers the other uses that this
+licence forbids in section 5, if it says so.
 
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
 
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
+4. WHAT YOU MAY DO
 
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
+When section 2 or a Commercial Licence applies to You, the Licensor grants
+You a worldwide, non-exclusive, non-transferable, royalty-free licence to:
 
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
+  (a) install and run the Software;
+  (b) read, copy and modify the source code for Your own use;
+  (c) give copies of the Software, modified or not, to other people, if each
+      of them receives this licence with the copy and their own use is under
+      this licence too (including the Site limit above).
 
-   END OF TERMS AND CONDITIONS
+If You give away a modified copy You must (i) state clearly that it was
+modified and by whom, and (ii) not call it "LOTUS".
 
-   APPENDIX: How to apply the Apache License to your work.
 
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
+5. CONDITIONS
 
-   Copyright [yyyy] [name of copyright owner]
+  (a) Keep this licence file, the copyright notices and the file
+      THIRD_PARTY_NOTICES.md in every copy You give to others.
+  (b) You may not sell the Software, or offer it or a product derived from it
+      to others as a web server, a control panel, a hosting platform or a
+      similar product or hosted service, without a Commercial Licence.
+      Using the Software to host websites is not this: it is Business Use,
+      and section 3 applies to it.
+  (c) You may not sublicense the Software, and may not remove or work around
+      any limit or licence check that a version of the Software contains.
+  (d) You may not use the names LOTUS or Laika IT, or their logos, in a way
+      that suggests the Licensor supports or approves of You or Your product.
+      This licence does not grant any trademark right.
 
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
 
-       http://www.apache.org/licenses/LICENSE-2.0
+6. CONTRIBUTIONS
 
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
+If You send the Licensor a change, a fix or other material for the Software
+(for example a pull request), You allow the Licensor to use, change, publish
+and license it as part of the Software, under this licence or under a
+Commercial Licence, worldwide, without payment. You confirm that You are
+entitled to give it.
+
+
+7. THIRD-PARTY COMPONENTS
+
+The Software contains components of other authors. They remain under their own
+licences, which are reproduced in THIRD_PARTY_NOTICES.md. This licence does
+not change those licences and does not apply to those components.
+
+
+8. EARLIER VERSIONS
+
+Versions of the Software released before this licence took effect, up to and
+including [[last version released under Apache License 2.0]], were released
+under the Apache License, Version 2.0 (the text is in LICENSE-APACHE-2.0).
+They stay under that licence. This licence applies only to versions released
+after them.
+
+
+9. TERMINATION
+
+If You break this licence, Your rights under it end. They are given back if
+You stop the breach within 30 days after the Licensor tells You about it. Rights
+that other people received from You directly from the Licensor are not
+affected.
+
+
+10. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NON-INFRINGEMENT. YOU USE IT AT YOUR OWN RISK.
+
+
+11. LIMITATION OF LIABILITY
+
+TO THE EXTENT THE LAW ALLOWS, THE LICENSOR IS NOT LIABLE FOR ANY INDIRECT,
+SPECIAL OR CONSEQUENTIAL DAMAGE, OR FOR LOST PROFIT, LOST DATA OR DOWNTIME,
+ARISING FROM THE SOFTWARE OR THIS LICENCE, EVEN IF IT WAS TOLD THAT THIS COULD
+HAPPEN. THE LICENSOR'S TOTAL LIABILITY IS LIMITED TO [[the fees You paid in the last 12 months]]. THIS
+DOES NOT LIMIT LIABILITY THAT THE LAW DOES NOT ALLOW TO BE LIMITED.
+
+
+12. GOVERNING LAW
+
+This licence is governed by the law of [[Bangladesh]]. The courts of
+[[Dhaka, Bangladesh]] decide disputes about it, unless the law gives You the right
+to go to the courts of another place.
+
+
+13. GENERAL
+
+This licence, and any Commercial Licence, are the whole agreement about the
+Software. If a part of this licence is not valid, the rest stays valid. The
+Licensor may publish a new version of this licence for new versions of the
+Software; a new version does not change the licence of a version that was
+already released.

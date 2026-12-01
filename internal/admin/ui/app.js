@@ -1358,11 +1358,14 @@
     $("up-backends").replaceChildren();
     var list = sp && sp.backends && sp.backends.length ? sp.backends : [{}, {}];
     list.forEach(function (b) { backendRow(b); });
+    // A new group checks its servers by default (a server that is down is then noticed at once); an existing group keeps
+    // what it has, including no check.
     var h = sp && sp.health_check;
-    $("up-health").checked = !!h;
+    var checking = u ? !!h : true;
+    $("up-health").checked = checking;
     $("up-hpath").value = (h && h.path) || ""; $("up-hinterval").value = (h && h.interval) || ""; $("up-htimeout").value = (h && h.timeout) || "";
     setNum("up-hhealthy", h && h.healthy_threshold || ""); setNum("up-hunhealthy", h && h.unhealthy_threshold || "");
-    $("up-health-wrap").hidden = !h;
+    $("up-health-wrap").hidden = !checking;
     setNum("up-retries", sp ? sp.retries : ""); setNum("up-maxfails", sp ? sp.max_fails : "");
     $("up-failtimeout").value = (sp && sp.fail_timeout) || ""; setNum("up-maxconns", sp && sp.max_conns || "");
     $("up-connect").value = (sp && sp.connect_timeout) || ""; $("up-response").value = (sp && sp.response_timeout) || ""; $("up-idle").value = (sp && sp.idle_timeout) || "";

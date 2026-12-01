@@ -27,7 +27,7 @@ for p in $PLATFORMS; do
   echo "building $name"
   mkdir -p "$stage"
   GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$stage/lotus$ext" ./cmd/lotus
-  cp LICENSE README.md SECURITY.md "$stage/"
+  cp LICENSE LICENSE-APACHE-2.0 THIRD_PARTY_NOTICES.md README.md SECURITY.md "$stage/"
   cp -r configs/examples "$stage/examples"
   if [ "$os" = windows ]; then
     (cd dist && python3 -c "

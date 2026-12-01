@@ -84,4 +84,10 @@ Some tests only run on Linux (symlinks, file permissions) or skip on Windows. Fr
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+LOTUS is **source-available**, under the [LOTUS Licence](LICENSE) (version 1.0). It is not an open-source licence.
+
+- Personal use, and development, testing and evaluation: free, any number of sites.
+- Business use (a company, an organisation, hosting for clients, or a site that earns money): **up to five sites are free**; more than five need a commercial licence. Contact: [[licensing contact]].
+- Selling LOTUS itself, or offering it as a hosted product, needs a commercial licence.
+
+Versions released before the LOTUS Licence (up to [[last Apache version]]) stay under the Apache License 2.0 ([LICENSE-APACHE-2.0](LICENSE-APACHE-2.0)). Components of other authors keep their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

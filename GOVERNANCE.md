@@ -1,7 +1,7 @@
 # LOTUS Governance
 
 ## Ownership
-LOTUS is developed by **Laika IT** and released under the **Apache License 2.0** (see `LICENSE`).
+LOTUS is developed by **Laika IT** and released under the **LOTUS Licence** (source-available; see `LICENSE`). Versions released before it, up to [[last Apache version]], stay under the Apache License 2.0 (`LICENSE-APACHE-2.0`).
 
 ## Decision making
 - **Product owner (Laika IT):** decides scope, priorities and releases.

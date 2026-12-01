@@ -395,6 +395,61 @@ func TestActiveHealthCheckTCP(t *testing.T) {
 	waitFor(t, "the closed port to be marked down", func() bool { return !u.backends[0].usable(time.Now()) })
 }
 
+// The first probe decides at once: a backend that does not answer it is down as soon as it has finished, not after
+// Unhealthy more rounds, and the status says it was checked. (The page used to show "up, 0 running, 0 requests" for a
+// server that was down for the first half minute.)
+func TestTheFirstProbeDecidesAtOnce(t *testing.T) {
+	// a port with nothing behind it
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := l.Addr().String()
+	l.Close()
+	live := backendServer(t, "live", nil)
+	for name, hs := range map[string]*HealthSpec{
+		"connect": {Interval: time.Hour, Timeout: 500 * time.Millisecond, Healthy: 2, Unhealthy: 3},
+		"http":    {Path: "/", Interval: time.Hour, Timeout: 500 * time.Millisecond, Healthy: 2, Unhealthy: 3},
+	} {
+		u := newUp(t, Config{Backends: []BackendSpec{{Network: "tcp", Address: dead}, spec(live, 1)}, Health: hs})
+		// One probe per backend only (the interval is an hour): both must have a result.
+		waitFor(t, name+": both backends checked", func() bool {
+			st := u.Status()
+			return st[0].Checked && st[1].Checked
+		})
+		st := u.Status()
+		if st[0].Healthy {
+			t.Errorf("%s: a backend that does not answer is shown as up after its first probe: %+v", name, st[0])
+		}
+		if !st[1].Healthy || !st[1].Probing {
+			t.Errorf("%s: a backend that answers is not up: %+v", name, st[1])
+		}
+	}
+}
+
+// After the first probe the thresholds apply again: one failure does not take a healthy backend out.
+func TestOneLaterFailureDoesNotFlapABackend(t *testing.T) {
+	var fail atomic.Bool
+	var probes atomic.Int32
+	a := backendServer(t, "a", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			probes.Add(1)
+			if fail.Load() {
+				http.Error(w, "sick", 500)
+			}
+		}
+	})
+	u := newUp(t, Config{Backends: []BackendSpec{spec(a, 1)},
+		Health: &HealthSpec{Path: "/health", Interval: 40 * time.Millisecond, Timeout: time.Second, Healthy: 2, Unhealthy: 100}})
+	waitFor(t, "the first probe", func() bool { return u.Status()[0].Checked })
+	fail.Store(true)
+	n := probes.Load()
+	waitFor(t, "a few failed probes", func() bool { return probes.Load() >= n+3 })
+	if !u.Status()[0].Healthy {
+		t.Error("a healthy backend went down after a few failures, below the threshold")
+	}
+}
+
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

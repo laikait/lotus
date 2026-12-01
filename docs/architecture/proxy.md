@@ -117,8 +117,14 @@ those are the application's answers.
 **Active.** With `health_check` every backend is probed each `interval`: a GET to
 `path` (200 to 399 is healthy) or, without a path, a TCP connect. A backend goes
 out after `unhealthy_threshold` failures in a row and comes back after
-`healthy_threshold` successes. Backends start healthy. A backend that active
-checks have taken out stays out until they pass again.
+`healthy_threshold` successes. **The first probe decides at once** (it runs as
+soon as the upstream is made, after a start or a reload): a backend that does not
+answer it is down from then on, one that answers is up; the thresholds apply to
+everything after that, so one slow answer does not flap a backend. Until the first
+probe has finished a backend counts as healthy and `Status` says it is not
+checked. (Before 2026-12-01 a backend that was down showed as up for
+`unhealthy_threshold` x `interval`, about 30 s, after every start and reload.) A
+backend that active checks have taken out stays out until they pass again.
 
 **Retries.** A failed request goes to another backend, up to `retries` more times,
 only when repeating it is safe:
@@ -143,7 +149,10 @@ offer it. Minimum TLS version is 1.2.
 ## Limits
 
 - State (health, connection counts) belongs to a configuration generation: a
-  reload starts fresh upstreams, and the old ones finish their requests.
+  reload starts fresh upstreams, and the old ones finish their requests. After a
+  reload every backend is probed again at once, so the web admin shows "checking..."
+  for a moment (a connect timeout at most) and then the real state; the counters
+  start from 0. Carrying state across reloads is not done.
 - `max_conns` on an upstream or backend counts requests in progress; it doesn't
   queue. Beyond it requests get 503 at once.
 - No request buffering: a request body is streamed to the backend, so a request

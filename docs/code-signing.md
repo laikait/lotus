@@ -1,5 +1,7 @@
 # Code signing policy
 
+> **Status (2026-12-01): SignPath is not used.** The SignPath Foundation signs only OSI-approved open-source projects, and LOTUS moved to its own source-available licence (see `LICENSE`). Until a paid code-signing certificate is bought, releases are unsigned and carry a SHA-256 checksum. The release workflow signs only when the repository variable `SIGNPATH_ORGANIZATION_ID` is set, so it keeps working without it. The rest of this page describes the SignPath set-up and stays as a record; a paid certificate (an OV or EV certificate from a certificate authority, or a cloud signing service) would replace the SignPath steps.
+
 LOTUS release binaries for Windows are signed so that Windows shows a publisher name instead of "Unknown publisher". This page says what is signed, by whom and how.
 
 *Free code signing for Windows is provided by [SignPath.io](https://signpath.io), with a certificate from the [SignPath Foundation](https://signpath.org).* (Applies once the project is accepted; until then releases are unsigned and carry a SHA-256 checksum, see `docs/architecture/packaging.md`.)
