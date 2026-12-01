@@ -83,15 +83,12 @@ Filename: "{app}\lotus.exe"; Parameters: "listener add http {code:ListenerHost|x
 ; the web admin can change (Settings and Sites pages). An earlier install keeps its own main.conf, which already has
 ; both, so these two run only for a new one (FreshConfig).
 Filename: "{app}\lotus.exe"; Parameters: "admin enable --address 127.0.0.1:7080 --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; Check: FreshConfig; StatusMsg: "Setting up the web admin..."
-Filename: "{app}\lotus.exe"; Parameters: "site add localhost --root C:/www/public_html --aliases 127.0.0.1 --security-headers basic --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; Check: FreshConfig; StatusMsg: "Making the sample site..."
-; The sample site answers localhost and 127.0.0.1 only. No site is the default: a host name that no site has gets the
-; 404 page, not the sample page (the Settings page of the web admin can choose a default site).
-Filename: "{app}\lotus.exe"; Parameters: "site default none --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; Check: FreshConfig; StatusMsg: "Setting the default site..."
+; No site is made: a new install has none, and a host name that no site has gets the 404 page (the Sites page of the
+; web admin adds the first one; the Settings page can choose a default site).
 Filename: "{app}\lotus.exe"; Parameters: "config validate ""{app}\main.conf"""; Flags: runhidden waituntilterminated; StatusMsg: "Checking the configuration..."
 Filename: "{app}\lotus.exe"; Parameters: "service install --config ""{app}\main.conf"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering the LOTUS service..."
 Filename: "{sys}\sc.exe"; Parameters: "start LOTUS"; Flags: runhidden waituntilterminated; StatusMsg: "Starting LOTUS..."
 Filename: "http://127.0.0.1:7080/"; Description: "Open the LOTUS admin in the browser"; Flags: postinstall shellexec skipifsilent nowait
-Filename: "{code:SampleURL|x}"; Description: "Open the sample site in the browser"; Flags: postinstall shellexec skipifsilent nowait unchecked
 
 [UninstallRun]
 Filename: "{sys}\sc.exe"; Parameters: "stop LOTUS"; Flags: runhidden waituntilterminated; RunOnceId: "StopLotus"
