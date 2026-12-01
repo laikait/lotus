@@ -69,6 +69,9 @@ func TestUpstreamGroupsAddEditUseAndDelete(t *testing.T) {
 		t.Errorf("site file:\n%s", siteText)
 	}
 	rec = e.do("GET", "/v1/site-files", "", "", cookie)
+	if !strings.Contains(rec.Body.String(), `"upstream_info":{"api":{"balance":"least_conn","servers":["http://127.0.0.1:9001","http://127.0.0.1:9002"]}}`) {
+		t.Errorf("the site form is not told what the group holds: %s", rec.Body)
+	}
 	if !strings.Contains(rec.Body.String(), `"upstreams":["api"]`) {
 		t.Errorf("the site form is not offered the group: %s", rec.Body)
 	}

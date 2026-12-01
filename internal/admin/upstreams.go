@@ -16,6 +16,8 @@ import (
 type BackendLive struct {
 	Address  string `json:"address"`
 	Healthy  bool   `json:"healthy"`
+	Checked  bool   `json:"checked"` // false: nothing known yet (no probe finished, no request sent)
+	Probing  bool   `json:"probing"` // the group has a health check
 	Active   int64  `json:"active"`
 	Requests uint64 `json:"requests"`
 	Failures uint64 `json:"failures"`

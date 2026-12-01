@@ -45,6 +45,8 @@ type LinuxManager struct {
 var defaultSearchGlobs = []string{
 	"/usr/bin/php-cgi", "/usr/bin/php-cgi[0-9]*", "/usr/local/bin/php-cgi", "/usr/local/bin/php-cgi[0-9]*",
 	"/usr/lib/cgi-bin/php[0-9]*", "/opt/remi/php[0-9]*/root/usr/bin/php-cgi",
+	// PHP built from source or from a control panel's packages.
+	"/usr/local/php*/bin/php-cgi", "/opt/php*/bin/php-cgi", "/opt/plesk/php/*/bin/php-cgi", "/opt/cpanel/ea-php*/root/usr/bin/php-cgi",
 }
 
 var (

@@ -33,6 +33,13 @@ type PHPInstaller interface {
 	SetIonCube(version string, on bool) error
 }
 
+// PHPDetector is the part of an installer that finds a PHP that is already on the computer and uses it where it is.
+// Only the Windows installer has it (on Linux the system's php-cgi programs are offered with the versions).
+type PHPDetector interface {
+	Detected(ctx context.Context) ([]phpinstall.Detected, error)
+	Use(ctx context.Context, token string, progress phpinstall.Progress) error
+}
+
 const (
 	installTimeout = 15 * time.Minute
 	jobKeepTime    = 10 * time.Minute
@@ -73,7 +80,8 @@ func (s *Server) poolsUsing(v phpinstall.Installed) []string {
 // commandUses says whether a pool's program is this version's php-cgi, or lies inside its folder.
 func commandUses(cmd string, v phpinstall.Installed) bool {
 	c := strings.ToLower(filepath.ToSlash(cmd))
-	return c == strings.ToLower(filepath.ToSlash(v.Exe)) || strings.HasPrefix(c, strings.ToLower(filepath.ToSlash(v.Dir))+"/")
+	return c == strings.ToLower(filepath.ToSlash(v.Exe)) || strings.HasPrefix(c, strings.ToLower(filepath.ToSlash(v.Dir))+"/") ||
+		(v.PHPDir != "" && strings.HasPrefix(c, strings.ToLower(filepath.ToSlash(v.PHPDir))+"/"))
 }
 
 type installedView struct {
@@ -130,6 +138,13 @@ func (s *Server) phpVersions(w http.ResponseWriter, r *http.Request, _ *session)
 		}
 	}
 	out["installed"], out["available"] = inst, avail
+	detected := []phpinstall.Detected{}
+	if d, ok := in.(PHPDetector); ok {
+		if list, err := d.Detected(ctx); err == nil && list != nil {
+			detected = list
+		}
+	}
+	out["detected"] = detected
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -178,6 +193,39 @@ func (s *Server) phpInstall(w http.ResponseWriter, r *http.Request, sess *sessio
 	version := body.Version
 	s.startJob(w, r, sess, version, "Installing PHP "+version, "PHP "+version+" is installed", func(ctx context.Context, p phpinstall.Progress) error {
 		return in.Install(ctx, version, p)
+	})
+}
+
+type useBody struct {
+	Token string `json:"token"`
+}
+
+// phpUse registers a PHP that is already on the computer. The body names it by the token of the list the page was
+// given; no path comes from the request.
+func (s *Server) phpUse(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !s.phpInstallerOK(w) {
+		return
+	}
+	d, ok := s.opts.PHPInstall.(PHPDetector)
+	if !ok {
+		writeError(w, http.StatusNotFound, "this system has no PHP to find: its versions are offered in the list")
+		return
+	}
+	var body useBody
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if len(body.Token) != 16 || strings.Trim(body.Token, "0123456789abcdef") != "" {
+		writeError(w, http.StatusUnprocessableEntity, "choose a PHP from the list")
+		return
+	}
+	if err := s.opts.PHPInstall.CheckRuntime(); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	token := body.Token
+	s.startJob(w, r, sess, "", "Preparing a PHP that is already installed", "The PHP is ready to use", func(ctx context.Context, p phpinstall.Progress) error {
+		return d.Use(ctx, token, p)
 	})
 }
 
@@ -374,6 +422,8 @@ func (s *Server) phpFailure(w http.ResponseWriter, err error) {
 	var ve *phpinstall.ValueError
 	switch {
 	case errors.Is(err, phpinstall.ErrNotInstalled):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, phpinstall.ErrNotDetected):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.As(err, &ve):
 		writeError(w, http.StatusUnprocessableEntity, ve.Msg)

@@ -269,3 +269,26 @@ func TestThePageIsServedWithTheSecurityHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestThePageAndScriptAreNotKeptByBrowsersAcrossUpgrades(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/", "/app.js", "/app.css"} {
+		rec := e.do("GET", p, "", "")
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s: Cache-Control = %q", p, got)
+		}
+	}
+}
+
+func TestThePanelHasAFavicon(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/favicon.svg", "/favicon.ico"} {
+		rec := e.do("GET", p, "", "")
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(rec.Body.String(), "<svg") {
+			t.Errorf("%s: %d %q", p, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+	if page := e.do("GET", "/", "", "").Body.String(); !strings.Contains(page, `rel="icon"`) {
+		t.Error("the page does not link its icon")
+	}
+}

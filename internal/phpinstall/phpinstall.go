@@ -63,9 +63,12 @@ type Release struct {
 
 // Installer works on one PHP home folder.
 type Installer struct {
-	Home    string // the folder that holds one folder per installed version
-	BaseURL string // DefaultBaseURL when empty; tests point it at a local server
-	Client  *http.Client
+	Home string // LOTUS's own folder: one folder per version it keeps (earlier installs, and the marker and php.ini copy of a PHP found on the computer)
+	// InstallDir is where new installs go (Windows: C:\php). Empty: Home. It is created and locked down by the first
+	// install, unless it exists already (see prepareBase).
+	InstallDir string
+	BaseURL    string // DefaultBaseURL when empty; tests point it at a local server
+	Client     *http.Client
 
 	// Runtime checks that the system can run PHP (the Visual C++ runtime). Nil: RuntimeCheck.
 	Runtime func() error
@@ -76,6 +79,12 @@ type Installer struct {
 
 	// Smoke runs a freshly unpacked php-cgi to see that it starts. Nil: run it with -v.
 	Smoke func(exe string) error
+
+	// Detection of a PHP that is already on the computer (see detect.go). Nil values: the real ones.
+	Run         func(ctx context.Context, name string, args ...string) ([]byte, error) // runs a program, combined output
+	DetectGlobs []string                                                               // where php-cgi programs are looked for
+	LockDir     func(dir string) error                                                 // makes a new InstallDir writable by administrators only
+	Writable    func(dir string) bool                                                  // true when ordinary users can change files in dir
 
 	insecure bool // tests: allow http://
 	anyOS    bool // tests: allow installing on a system other than Windows

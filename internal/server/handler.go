@@ -72,7 +72,7 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// reload happens while it runs. The generation is released at the end.
 	gen := h.srv.acquire()
 	if gen == nil {
-		http.Error(rec, "server is shutting down", http.StatusServiceUnavailable)
+		httpError(rec, r, "server is shutting down", http.StatusServiceUnavailable)
 		return
 	}
 	defer gen.release()
@@ -118,12 +118,12 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	host, ok := vhost.NormalizeHost(r.Host)
 	if !ok {
-		http.Error(rec, "bad request: invalid Host header", http.StatusBadRequest)
+		httpError(rec, r, "bad request: invalid Host header", http.StatusBadRequest)
 		return
 	}
 	site, _, ok := table.Lookup(host)
 	if !ok {
-		http.Error(rec, "no site is configured for this listener", http.StatusNotFound)
+		httpError(rec, r, "no site is configured for this listener", http.StatusNotFound)
 		return
 	}
 	access = site.access
@@ -135,7 +135,7 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS != nil && r.TLS.ServerName != "" {
 		if sni, ok := vhost.NormalizeHost(r.TLS.ServerName); ok {
 			if bySNI, _, found := table.Lookup(sni); found && bySNI != site {
-				http.Error(rec, "misdirected request", http.StatusMisdirectedRequest)
+				httpError(rec, r, "misdirected request", http.StatusMisdirectedRequest)
 				return
 			}
 		}

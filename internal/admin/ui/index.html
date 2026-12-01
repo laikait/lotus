@@ -4,33 +4,56 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LOTUS admin</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<meta name="theme-color" content="#6d28d9">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="bar">
-  <span class="brand">LOTUS</span>
-  <span class="sub">admin</span>
-  <nav id="nav" class="nav" hidden aria-label="Main">
-    <a href="#dashboard" data-view="dashboard">Dashboard</a>
-    <a href="#sites" data-view="sites">Sites</a>
-    <a href="#listeners" data-view="listeners">Listeners</a>
-    <a href="#upstreams" data-view="upstreams">Upstreams</a>
-    <a href="#traffic" data-view="traffic">Traffic</a>
-    <a href="#cache" data-view="cache">Cache</a>
-    <a href="#php" data-view="php">PHP</a>
-    <a href="#logs" data-view="logs" data-admin>Logs</a>
-    <a href="#config" data-view="config" data-admin>Configuration</a>
-    <a href="#users" data-view="users" data-admin>Users</a>
-    <a href="#server" data-view="server">Server</a>
-    <a href="#settings" data-view="settings" data-admin>Settings</a>
-  </nav>
-  <span class="spacer"></span>
-  <span id="who" class="who" hidden></span>
-  <button id="logout" class="btn btn-quiet" type="button" hidden title="Sign out" aria-label="Sign out">Sign out</button>
+<div id="app">
+<header id="topbar" class="topbar" hidden>
+  <button id="menu-btn" class="menu-btn" type="button" aria-label="Open the menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <img class="logo-mark" src="favicon.svg" width="26" height="26" alt="">
+  <span class="logo-word">LOTUS</span>
 </header>
+<aside id="side" class="side" hidden aria-label="Main">
+  <div class="side-head">
+    <img class="logo-mark" src="favicon.svg" width="38" height="38" alt="">
+    <div class="logo-text"><span class="logo-word">LOTUS</span><span class="logo-sub">Admin</span></div>
+  </div>
+  <nav id="nav" class="nav" aria-label="Pages">
+    <div class="nav-group"><div class="nav-title">Overview</div>
+      <a href="#dashboard" data-view="dashboard"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Dashboard</span></a>
+      <a href="#traffic" data-view="traffic"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 6"/><polyline points="15 6 21 6 21 12"/></svg><span>Traffic</span></a>
+    </div>
+    <div class="nav-group"><div class="nav-title">Websites</div>
+      <a href="#sites" data-view="sites"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span>Sites</span></a>
+      <a href="#listeners" data-view="listeners"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 0 1 14 0"/><path d="M8.5 12a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="12" r="1" fill="currentColor"/><path d="M12 13v8"/></svg><span>Listeners</span></a>
+      <a href="#upstreams" data-view="upstreams"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M8 6h3c3 0 5 2 7 4M8 18h3c3 0 5-2 7-4"/></svg><span>Load Balancer</span></a>
+      <a href="#cache" data-view="cache"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.300 8-3v-6M4 11.500v6c0 1.700 3.600 3 8 3s8-1.300 8-3v-6"/></svg><span>Cache</span></a>
+    </div>
+    <div class="nav-group"><div class="nav-title">Server</div>
+      <a href="#php" data-view="php"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/><path d="M13.500 5l-3 14"/></svg><span>PHP</span></a>
+      <a href="#settings" data-view="settings" data-admin><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></a>
+      <a href="#server" data-view="server"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/></svg><span>Server</span></a>
+    </div>
+    <div class="nav-group" data-admin><div class="nav-title">System</div>
+      <a href="#config" data-view="config" data-admin><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>Configuration</span></a>
+      <a href="#logs" data-view="logs" data-admin><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span>Logs</span></a>
+      <a href="#users" data-view="users" data-admin><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.500-7 8-7s8 3 8 7"/></svg><span>Users</span></a>
+    </div>
+  </nav>
+  <div class="profile">
+    <span id="avatar" class="avatar" aria-hidden="true"></span>
+    <div class="profile-text"><span id="who" class="who"></span><span id="role" class="role"></span></div>
+    <button id="logout" class="btn-icon" type="button" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M16 8l5 4-5 4M21 12H9"/></svg></button>
+  </div>
+</aside>
+<div id="scrim" class="scrim" hidden></div>
+<div class="content">
 
 <main>
   <section id="login" class="card narrow" hidden>
+    <div class="login-brand"><img class="logo-mark" src="favicon.svg" width="44" height="44" alt=""><div><div class="logo-word">LOTUS</div><div class="logo-sub">Admin</div></div></div>
     <h1>Sign in</h1>
     <form id="login-form" autocomplete="on">
       <label for="name">Name</label>
@@ -116,12 +139,22 @@
         <select id="f-php"></select>
       </div>
       <div id="f-proxy-wrap" hidden>
-        <label for="f-group">Send requests to <span class="muted">(one address, or a group of servers made on the Upstreams page)</span></label>
+        <label for="f-group">Send requests to <span class="muted">(one address, or a group of servers made on the Load Balancer page)</span></label>
         <select id="f-group"></select>
+        <div id="f-group-info" class="hint" hidden></div>
         <div id="f-proxy-one">
         <label for="f-proxy">Address <span class="muted">(for example http://127.0.0.1:3000)</span></label>
         <input id="f-proxy" type="text" maxlength="200" spellcheck="false" autocapitalize="off" placeholder="http://127.0.0.1:3000">
         </div>
+      </div>
+      <div id="f-cache-wrap" hidden>
+        <label for="f-cachezone">Cache <span class="muted">(keep this site's answers in memory; zones are made on the Cache page)</span></label>
+        <select id="f-cachezone"></select>
+        <div id="f-cache-more" class="grid2" hidden>
+          <div class="field"><label for="f-cachettl">Keep an answer for</label><input id="f-cachettl" type="text" maxlength="10" placeholder="0s" spellcheck="false" autocapitalize="off"><div class="field-hint">Used when the site gives no lifetime of its own (for example 5m). With 0s or empty only answers that carry a lifetime are kept.</div></div>
+          <div class="field"><label for="f-cachestale">Serve an old copy while the site is down for</label><input id="f-cachestale" type="text" maxlength="10" placeholder="0s" spellcheck="false" autocapitalize="off"><div class="field-hint">For example 1h. Empty: errors are passed on.</div></div>
+        </div>
+        <div id="f-cache-hint" class="hint" hidden></div>
       </div>
       <label for="f-tls">TLS</label>
       <select id="f-tls">
@@ -214,7 +247,7 @@
 
   <section id="upstreamspage" data-page="upstreams" hidden>
     <div class="toolbar">
-      <h1>Upstreams</h1>
+      <h1>Load Balancer</h1>
       <span class="spacer"></span>
       <button id="up-add" class="btn" type="button">Add group</button>
     </div>
@@ -239,7 +272,9 @@
           </select></div>
       </div>
       <label>Servers <span class="muted">(http://host:port, https://host:port or unix:/path; a higher weight gets more requests)</span></label>
+      <div class="grid2 up-head" aria-hidden="true"><span>Address</span><span>Weight</span><span>Most requests at once</span><span></span></div>
       <div id="up-backends"></div>
+      <p class="hint">Weight is the share of requests a server gets compared with the others: weights 3 and 1 send three of every four requests to the first one. Empty means 1. "Most requests at once" caps how many requests may run on that server together; when it is full, new requests go to the other servers. Empty means no limit.</p>
       <div class="actions"><button id="up-addbackend" class="btn btn-quiet" type="button">Add a server</button></div>
       <label class="check"><input id="up-health" type="checkbox"> Check the servers regularly <span class="muted">(a server that fails is left out until it answers again)</span></label>
       <div id="up-health-wrap" class="grid2" hidden>
@@ -338,8 +373,36 @@
     <div class="toolbar">
       <h1>Cache</h1>
       <span class="spacer"></span>
+      <button id="cache-add" class="btn" type="button" hidden>Add zone</button>
       <button id="cache-refresh" class="btn btn-quiet" type="button" title="Refresh" aria-label="Refresh the cache figures">Refresh</button>
     </div>
+    <p class="hint">A cache zone is a memory budget for stored responses. A PHP or proxy site keeps its answers in a zone when you pick it in the site's Cache setting (Sites page). Only answers that are the same for every visitor are kept: nothing with cookies, a login or a private or no-store header. A change here is applied at once.</p>
+    <h2>Zones</h2>
+    <table class="table">
+      <thead><tr><th>Zone</th><th>Memory</th><th>Largest response</th><th>Used by</th><th>Made</th><th>Actions</th></tr></thead>
+      <tbody id="cz-rows"></tbody>
+    </table>
+
+    <form id="cz-form" class="card form" hidden autocomplete="off">
+      <h2 id="cz-form-title">Add a zone</h2>
+      <div class="grid2">
+        <div class="field"><label for="cz-name">Name <span class="muted">(sites pick it by this name)</span></label>
+          <input id="cz-name" type="text" required maxlength="64" spellcheck="false" autocapitalize="off" placeholder="pages"></div>
+        <div class="field"><label for="cz-size">Memory</label>
+          <input id="cz-size" type="text" maxlength="12" spellcheck="false" autocapitalize="off" placeholder="64mib">
+          <div class="field-hint">For example 256mib or 1gib. At least 1mib. Empty: 64mib. This memory is not available to the rest of the machine.</div></div>
+        <div class="field"><label for="cz-entry">Largest response that is kept</label>
+          <input id="cz-entry" type="text" maxlength="12" spellcheck="false" autocapitalize="off" placeholder="1mib">
+          <div class="field-hint">Bigger responses are passed on and not kept. Empty: 1mib. Not above the memory.</div></div>
+      </div>
+      <div id="cz-errors" class="error" role="alert" hidden></div>
+      <div class="actions">
+        <button id="cz-save" class="btn" type="submit">Save and apply</button>
+        <button id="cz-cancel" class="btn btn-quiet" type="button">Cancel</button>
+      </div>
+    </form>
+
+    <h2>Running now</h2>
     <table class="table">
       <thead><tr><th>Zone</th><th>Entries</th><th>Size</th><th>Hits</th><th>Misses</th><th>Stale</th><th>Evicted</th><th>Purged</th></tr></thead>
       <tbody id="cache-rows"></tbody>
@@ -388,12 +451,20 @@
       <progress id="pv-progress" max="100" value="0"></progress>
       <p id="pv-job-text" class="hint"></p>
     </div>
+    <div id="pv-detected-wrap" hidden>
+      <h2>Already on this computer</h2>
+      <table class="table">
+        <thead><tr><th>PHP</th><th>Where it is</th><th>From</th><th>Actions</th></tr></thead>
+        <tbody id="pv-detected"></tbody>
+      </table>
+      <p class="hint">These are used where they are: nothing is copied, moved or deleted, and their own <code>php.ini</code> is never changed. LOTUS keeps a <code>php.ini</code> of its own for each one, which the Settings page edits. <strong>Forget</strong> only removes that copy.</p>
+    </div>
     <table class="table">
       <thead><tr><th id="pv-avail-head">Available</th><th>Version</th><th>Size</th><th>Actions</th></tr></thead>
       <tbody id="pv-available"></tbody>
     </table>
     <label class="check"><input id="pv-mkpool" type="checkbox" checked> Make a pool when the install is done</label>
-    <p class="hint"><span id="pv-note-zip">Windows: downloads the official build (NTS, x64) from windows.php.net, checks its checksum, and unpacks it into the <code>php</code> folder of the LOTUS installation.</span> <span id="pv-note-pkg" hidden>Linux: uses the <code>php-cgi</code> programs already installed (<strong>Use</strong>), or installs the distribution's packages with apt or dnf when the LOTUS service runs as root (<strong>Install</strong>); the panel keeps a <code>php.ini</code> copy of its own for each version. Removing a version only stops using it; the packages stay.</span> The pool gets a name such as <code>php83</code>; pick it in a site's PHP backend.</p>
+    <p class="hint"><span id="pv-note-zip">Windows: downloads the official build (NTS, x64) from windows.php.net, checks its checksum, and unpacks it into <code>C:\php\&lt;version&gt;</code>. That folder is made writable by administrators only, because the service runs PHP as SYSTEM. A PHP that is already on this computer is listed above and used where it is. Versions that LOTUS installed earlier, in its own <code>php</code> folder, keep working.</span> <span id="pv-note-pkg" hidden>Linux: uses the <code>php-cgi</code> programs already installed (<strong>Use</strong>), or installs the distribution's packages with apt or dnf when the LOTUS service runs as root (<strong>Install</strong>); the panel keeps a <code>php.ini</code> copy of its own for each version. Removing a version only stops using it; the packages stay.</span> The pool gets a name such as <code>php83</code>; pick it in a site's PHP backend.</p>
 
 
     <h2>Running pools</h2>
@@ -562,6 +633,8 @@
     </div>
   </section>
 </main>
+</div>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

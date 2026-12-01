@@ -88,6 +88,7 @@ func normalizeSettings(sp *Spec) {
 	if sp.RateBurst < 0 {
 		sp.RateBurst = 0
 	}
+	normalizeSiteCache(sp)
 	sp.Listeners = nonEmpty(sp.Listeners)
 	sp.AccessLog = strings.ReplaceAll(strings.TrimSpace(sp.AccessLog), `\`, "/")
 	sp.ErrorLog = strings.ReplaceAll(strings.TrimSpace(sp.ErrorLog), `\`, "/")
@@ -126,6 +127,9 @@ func validateSettings(sp Spec) error {
 		if !proxyRe.MatchString(sp.ProxyURL) {
 			return fmt.Errorf("proxy address %q must look like http://127.0.0.1:3000 or https://app.internal:8443 (no path, no user name)", sp.ProxyURL)
 		}
+	}
+	if err := validateSiteCache(sp); err != nil {
+		return err
 	}
 	if sp.RateRequests > 0 {
 		if sp.RateRequests > 100000 || sp.RateBurst > 100000 {
@@ -265,7 +269,7 @@ func render(sp Spec) string {
 	}
 	switch {
 	case isPHP(sp.Template):
-		fmt.Fprintf(&b, "\n    route ~ '\\.php(/|$)' {\n        php %q\n    }\n", sp.PHPBackend)
+		fmt.Fprintf(&b, "\n    route ~ '\\.php(/|$)' {\n        php %q\n%s    }\n", sp.PHPBackend, cacheDirective(sp))
 		fmt.Fprintf(&b, "\n    route ^~ %q {\n        php_deny true\n", uploadsDir(sp.Template))
 		if sp.Template == "drupal" {
 			// Drupal makes aggregated CSS/JS and image styles in this folder on the first request for them, so
@@ -275,7 +279,7 @@ func render(sp Spec) string {
 		b.WriteString("    }\n")
 		b.WriteString("\n    route \"/\" {\n        try_files [ \"{uri}\", \"{uri}/\", \"/index.php?{query}\" ]\n    }\n")
 	case sp.Template == "proxy":
-		fmt.Fprintf(&b, "\n    route \"/\" {\n        proxy %q\n    }\n", proxyTarget(sp))
+		fmt.Fprintf(&b, "\n    route \"/\" {\n        proxy %q\n%s    }\n", proxyTarget(sp), cacheDirective(sp))
 	}
 	b.WriteString("}\n")
 	return b.String()

@@ -1,10 +1,9 @@
-// Command mkicon draws the placeholder LOTUS logo (a lotus flower) and writes
-// it as a Windows icon and a PNG:
+// Command mkicon draws the LOTUS logo (the lotus mark of the admin panel,
+// internal/admin/ui/favicon.svg) and writes it as a Windows icon and a PNG:
 //
 //	go run ./tools/mkicon -ico installer/lotus.ico -png installer/lotus.png
 //
-// It is a stand-in until a designed logo exists. Replace installer/lotus.ico
-// (and run "go run ./tools/mkicon -h" no more).
+// If the mark in favicon.svg changes, change the shapes here to match.
 package main
 
 import (
@@ -194,61 +193,117 @@ func syso(sizes []int, images [][]byte) []byte {
 	return b.Bytes()
 }
 
-// petal describes one petal: its angle from straight up (degrees), its length
-// and width as fractions of the picture, and its colour.
-type petal struct {
-	angle, length, width float64
-	c                    color.NRGBA
+// The logo is the mark of the admin panel (internal/admin/ui/favicon.svg), drawn
+// here from the same numbers: a violet rounded square with a lotus of five
+// petals on a water line. The shapes are in the SVG's 64x64 space; the group of
+// the SVG is moved down by 2.
+type pt struct{ x, y float64 }
+
+type shape struct {
+	poly []pt
+	c    color.NRGBA
+}
+
+// cubic and quad flatten a Bezier curve into line segments (the start point is
+// the caller's current point and is not repeated).
+func cubic(p0, p1, p2, p3 pt) []pt {
+	var out []pt
+	for i := 1; i <= 24; i++ {
+		t := float64(i) / 24
+		u := 1 - t
+		out = append(out, pt{
+			u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
+			u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y,
+		})
+	}
+	return out
+}
+
+func quad(p0, p1, p2 pt) []pt {
+	var out []pt
+	for i := 1; i <= 24; i++ {
+		t := float64(i) / 24
+		u := 1 - t
+		out = append(out, pt{u*u*p0.x + 2*u*t*p1.x + t*t*p2.x, u*u*p0.y + 2*u*t*p1.y + t*t*p2.y})
+	}
+	return out
+}
+
+// place rotates a shape around (32,50) by deg degrees and moves it into the
+// picture (the SVG's translate(0 2)).
+func place(poly []pt, deg float64) []pt {
+	a := deg * math.Pi / 180
+	s, c := math.Sin(a), math.Cos(a)
+	out := make([]pt, len(poly))
+	for i, p := range poly {
+		dx, dy := p.x-32, p.y-50
+		out[i] = pt{32 + dx*c - dy*s, 50 + dx*s + dy*c + 2}
+	}
+	return out
 }
 
 var (
-	background = color.NRGBA{0x0f, 0x3d, 0x4a, 0xff}
-	petals     = []petal{ // drawn in this order, back to front
-		{-72, 0.34, 0.12, color.NRGBA{0xe8, 0x7a, 0xa8, 0xff}},
-		{72, 0.34, 0.12, color.NRGBA{0xe8, 0x7a, 0xa8, 0xff}},
-		{-40, 0.40, 0.14, color.NRGBA{0xf2, 0x9b, 0xc0, 0xff}},
-		{40, 0.40, 0.14, color.NRGBA{0xf2, 0x9b, 0xc0, 0xff}},
-		{0, 0.44, 0.15, color.NRGBA{0xff, 0xd6, 0xe6, 0xff}},
-	}
-	leaf = color.NRGBA{0x3f, 0xa7, 0x7a, 0xff}
+	lotus = func() []shape {
+		return []shape{
+			{place(petalPath2(pt{14, 50}, pt{8, 36}, pt{8, 30}, pt{18, 32}, pt{26, 38}), -8), color.NRGBA{0xc4, 0xb5, 0xfd, 0xff}},
+			{place(petalPath2(pt{50, 50}, pt{56, 36}, pt{56, 30}, pt{46, 32}, pt{38, 38}), 8), color.NRGBA{0xc4, 0xb5, 0xfd, 0xff}},
+			{place(petalPath2(pt{20, 46}, pt{15, 33}, pt{17, 20}, pt{26, 25}, pt{32, 36}), 0), color.NRGBA{0xdd, 0xd6, 0xfe, 0xff}},
+			{place(petalPath2(pt{44, 46}, pt{49, 33}, pt{47, 20}, pt{38, 25}, pt{32, 36}), 0), color.NRGBA{0xdd, 0xd6, 0xfe, 0xff}},
+			{place(petalPath2(pt{23, 40}, pt{23, 24}, pt{32, 9}, pt{41, 24}, pt{41, 40}), 0), color.NRGBA{0xff, 0xff, 0xff, 0xff}},
+			{place(waterLine(), 0), color.NRGBA{0xa7, 0x8b, 0xfa, 0xff}},
+		}
+	}()
 )
 
-// coverage returns the colour at a point given in picture fractions (0..1),
-// or a zero alpha for transparent.
+// petalPath2 is the SVG path "M32 50 C c1 c2 end  C d1 d2 32 50Z": its first
+// curve goes to end (the third point of the first curve), its second comes back.
+// Here the arguments are: first curve's two control points and end, then the
+// second curve's two control points (it ends at the start).
+func petalPath2(c1, c2, end, d1, d2 pt) []pt {
+	start := pt{32, 50}
+	poly := []pt{start}
+	poly = append(poly, cubic(start, c1, c2, end)...)
+	poly = append(poly, cubic(end, d1, d2, start)...)
+	return poly
+}
+
+// waterLine is "M10 53 Q32 61 54 53 Q32 57 10 53Z".
+func waterLine() []pt {
+	poly := []pt{{10, 53}}
+	poly = append(poly, quad(pt{10, 53}, pt{32, 61}, pt{54, 53})...)
+	poly = append(poly, quad(pt{54, 53}, pt{32, 57}, pt{10, 53})...)
+	return poly
+}
+
+// inside is the even-odd point-in-polygon test.
+func inside(poly []pt, x, y float64) bool {
+	in := false
+	for i, j := 0, len(poly)-1; i < len(poly); j, i = i, i+1 {
+		a, b := poly[i], poly[j]
+		if (a.y > y) != (b.y > y) && x < (b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x {
+			in = !in
+		}
+	}
+	return in
+}
+
+// sample returns the colour at a point given in picture fractions (0..1), or a
+// zero alpha for transparent.
 func sample(x, y float64) color.NRGBA {
-	// rounded square background
-	const r = 0.22
+	// rounded square background (rx 15 of 64), diagonal gradient #7c3aed to #5b21b6
+	const r = 15.0 / 64
 	dx := math.Max(math.Abs(x-0.5)-(0.5-r), 0)
 	dy := math.Max(math.Abs(y-0.5)-(0.5-r), 0)
 	if dx*dx+dy*dy > r*r {
 		return color.NRGBA{}
 	}
-	out := background
-	// the flower grows from this point
-	bx, by := 0.5, 0.74
-	// a leaf pad under the flower: a flat ellipse
-	if ex, ey := (x-0.5)/0.34, (y-0.78)/0.07; ex*ex+ey*ey <= 1 {
-		out = leaf
+	t := (x + y) / 2
+	out := color.NRGBA{
+		uint8(0x7c + (0x5b-0x7c)*t), uint8(0x3a + (0x21-0x3a)*t), uint8(0xed + (0xb6-0xed)*t), 0xff,
 	}
-	for _, p := range petals {
-		a := p.angle * math.Pi / 180
-		// into the petal's frame: u across, v along (from the base)
-		px, py := x-bx, by-y
-		u := px*math.Cos(a) - py*math.Sin(a)
-		v := px*math.Sin(a) + py*math.Cos(a)
-		if v < 0 || v > p.length {
-			continue
-		}
-		t := v / p.length
-		// width profile: pointed at both ends, widest a third of the way up
-		half := p.width * math.Sin(math.Pi*math.Pow(t, 0.7))
-		if math.Abs(u) <= half {
-			shade := 1 - 0.18*t // slightly darker toward the tip
-			out = color.NRGBA{
-				uint8(float64(p.c.R) * shade),
-				uint8(float64(p.c.G) * shade),
-				uint8(float64(p.c.B) * shade), 0xff,
-			}
+	for _, s := range lotus {
+		if inside(s.poly, x*64, y*64) {
+			out = s.c
 		}
 	}
 	return out

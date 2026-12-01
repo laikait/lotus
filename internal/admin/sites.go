@@ -34,15 +34,17 @@ func (s *Server) listSiteFiles(w http.ResponseWriter, r *http.Request, _ *sessio
 		def = backends[0]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"default_php":  def,
-		"entries":      list,
-		"default_root": sitefile.DefaultRoot("NAME"),
-		"templates":    sitefile.Templates,
-		"php_backends": backends,
-		"listeners":    s.opts.Sites.ListenerNames(),
-		"upstreams":    s.opts.Sites.UpstreamGroupNames(),
-		"php_labels":   s.phpLabels(),
-		"hint":         s.opts.Sites.IncludeHint(),
+		"default_php":   def,
+		"entries":       list,
+		"default_root":  sitefile.DefaultRoot("NAME"),
+		"templates":     sitefile.Templates,
+		"php_backends":  backends,
+		"listeners":     s.opts.Sites.ListenerNames(),
+		"upstreams":     s.opts.Sites.UpstreamGroupNames(),
+		"upstream_info": s.upstreamInfoForSites(),
+		"cache_zones":   s.opts.Sites.CacheZoneNames(),
+		"php_labels":    s.phpLabels(),
+		"hint":          s.opts.Sites.IncludeHint(),
 	})
 }
 
@@ -155,4 +157,22 @@ func diagnostics(in []diag.Diagnostic) []map[string]string {
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return decodeBodyLimit(w, r, v, maxBody)
+}
+
+// upstreamInfoForSites describes each group a proxy site can choose, so the site form can show what choosing it means.
+func (s *Server) upstreamInfoForSites() map[string]map[string]any {
+	out := map[string]map[string]any{}
+	sp, _, _ := s.opts.Sites.Server()
+	infos, _ := s.opts.Sites.Upstreams(sp)
+	for _, in := range infos {
+		if in.Source == "site" {
+			continue
+		}
+		bal := in.Balance
+		if bal == "" {
+			bal = "round_robin"
+		}
+		out[in.Name] = map[string]any{"servers": in.Backends, "balance": bal}
+	}
+	return out
 }

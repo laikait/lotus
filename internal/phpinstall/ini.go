@@ -273,7 +273,7 @@ func (in *Installer) IniState(version string) (IniState, error) {
 		return IniState{}, err
 	}
 	t := parseIni(data)
-	st := IniState{Settings: map[string]string{}, Enabled: []string{}, Available: availableExtensions(v.Dir)}
+	st := IniState{Settings: map[string]string{}, Enabled: []string{}, Available: availableExtensions(v.PHPDir)}
 	for _, s := range Settings {
 		if val, ok := t.get(s.Key); ok {
 			st.Settings[s.Key] = val
@@ -354,7 +354,7 @@ func (in *Installer) ApplyIni(version string, settings map[string]string, extens
 		return err
 	}
 	have := map[string]bool{}
-	for _, n := range availableExtensions(v.Dir) {
+	for _, n := range availableExtensions(v.PHPDir) {
 		have[n] = true
 	}
 	for n := range extensions {

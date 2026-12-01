@@ -309,7 +309,7 @@ func (s *Server) newSite(g *generation, site *model.Site) (*siteRuntime, error) 
 			resolvers[root] = res
 			g.closers = append(g.closers, res)
 		}
-		opts := staticfiles.Options{Index: index, Logger: siteLog}
+		opts := staticfiles.Options{Index: index, Logger: siteLog, ErrorFn: httpError}
 		if c := site.Compression; c != nil && c.Precompressed {
 			opts.Precompressed = c.Algorithms
 		}

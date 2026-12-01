@@ -43,7 +43,7 @@ It asks for administrator rights, then:
 | Optional: `C:\Program Files\Lotus` added to the system `PATH` | ticked by default |
 | The web admin account (a page of the wizard; leave the password empty to skip) | `C:\Program Files\Lotus\admin-users.txt`, readable by SYSTEM and Administrators only |
 
-Then it checks the configuration, registers the `LOTUS` Windows service (starts at boot, restarts on failure), starts it, and offers to open the web admin at http://127.0.0.1:7080/ (sign in with the account from the wizard; see [the admin](architecture/admin.md)). The web server listens on port 80, or on port 8080 when another program (Apache, IIS) already holds port 80, and only this computer can connect unless you ticked "Let other computers on the network connect" on the wizard's address page. The first listener is written to `sites.d/00-lotus-server.conf` by `lotus listener add`, so the Listeners page of the web admin can change it; the sample site is at http://127.0.0.1/ (or http://127.0.0.1:8080/). An upgrade keeps the listener of the earlier install. The Start Menu gets entries to open the admin, edit the configuration, open the log and the site folder, and start, stop or restart the service.
+The sample site shows a branded "LOTUS is running" page (`installer\index.html`, made by `go run ./tools/mkwelcome`; it shows no path, and an upgrade keeps your own page). Then it checks the configuration, registers the `LOTUS` Windows service (starts at boot, restarts on failure), starts it, and offers to open the web admin at http://127.0.0.1:7080/ (sign in with the account from the wizard; see [the admin](architecture/admin.md)). The web server listens on port 80, or on port 8080 when another program (Apache, IIS) already holds port 80, and only this computer can connect unless you ticked "Let other computers on the network connect" on the wizard's address page. The first listener is written to `sites.d/00-lotus-server.conf` by `lotus listener add`, so the Listeners page of the web admin can change it; the sample site is at http://127.0.0.1/ (or http://127.0.0.1:8080/). An upgrade keeps the listener of the earlier install. The Start Menu gets entries to open the admin, edit the configuration, open the log and the site folder, and start, stop or restart the service.
 
 **What `main.conf` holds.** A new install's `main.conf` has only `lotus_config_version 1` and `server { include "sites.d/*.conf" }`; the web admin does not show it. The installer makes everything else with commands, as managed files the web admin can change: `lotus listener add` (the listener, in `sites.d/00-lotus-server.conf`), `lotus admin enable` (the admin address, same file; Settings page), and `lotus site add localhost --security-headers basic` (the sample site, `sites.d/localhost.conf`; Sites page). The `basic` header preset sends `X-Frame-Options: SAMEORIGIN` (the earlier sample site sent `DENY`). Limits, timeouts, trusted proxies, TLS minimum version, compression and metrics are set on the Settings page; the ones that need a restart show a notice until the service restarts.
 
@@ -51,7 +51,7 @@ On an upgrade, `main.conf` is not replaced and the two commands above are skippe
 
 **Upgrades:** run a newer installer over an older one. It stops and removes the old service first and registers it again. The configuration and the web directory are never replaced.
 
-**Uninstall:** Settings → Apps, or the Start Menu entry. It stops and removes the service, the program files and the `PATH` entry. The configuration, the logs and `C:\www` are kept on purpose; delete them by hand if you want them gone.
+**Uninstall:** Settings → Apps, or the Start Menu entry. It stops and removes the service, the program files and the `PATH` entry. The configuration, the logs, `C:\www` and `C:\php` (PHP versions installed from the web admin) are kept on purpose; delete them by hand if you want them gone.
 
 ## Day to day, after installing
 
@@ -71,7 +71,7 @@ On an upgrade, `main.conf` is not replaced and the two commands above are skippe
 | The logo | replace `installer\lotus.ico`; to put it into `lotus.exe` too, regenerate `cmd\lotus\rsrc_windows_amd64.syso` (see below) |
 | The version number | `-Version` on the command line |
 
-The placeholder logo (a lotus flower) is drawn by `tools\mkicon`:
+The placeholder logo (the lotus mark of the admin panel, `internal/admin/ui/favicon.svg`; the shapes are copied in the tool) is drawn by `tools\mkicon`:
 
 ```powershell
 go run ./tools/mkicon -syso cmd/lotus/rsrc_windows_amd64.syso

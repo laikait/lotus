@@ -63,6 +63,7 @@ type ServerSpec struct {
 	DefaultPHP string         `json:"default_php,omitempty"` // the pool new PHP sites use; one of PHP
 	Listeners  []ListenerSpec `json:"listeners,omitempty"`
 	Upstreams  []UpstreamSpec `json:"upstreams,omitempty"` // groups of backend servers (the Upstreams page)
+	Caches     []CacheSpec    `json:"caches,omitempty"`    // response cache zones (the Cache page)
 	HTTPS      *HTTPSSpec     `json:"https,omitempty"`
 	// The server settings (limits, proxies, TLS, compression, admin, metrics): see settings.go. The fields are
 	// written at the top level of the spec.
@@ -171,6 +172,7 @@ func NormalizeServer(sp ServerSpec) ServerSpec {
 		}
 	}
 	sp.Upstreams = normalizeUpstreams(sp.Upstreams)
+	sp.Caches = normalizeCaches(sp.Caches)
 	sp.SettingsSpec = normalizeServerSettings(sp.SettingsSpec)
 	if sp.HTTPS != nil {
 		h := *sp.HTTPS
@@ -260,6 +262,9 @@ func ValidateServer(sp ServerSpec) error {
 	if err := validateUpstreams(sp.Upstreams); err != nil {
 		return err
 	}
+	if err := validateCaches(sp.Caches); err != nil {
+		return err
+	}
 	if err := validateServerSettings(sp.SettingsSpec); err != nil {
 		return err
 	}
@@ -315,6 +320,7 @@ func RenderServer(sp ServerSpec) string {
 		fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n    protocol https\n}\n", HTTPSListener, h.HTTPS)
 	}
 	renderUpstreams(&b, sp.Upstreams)
+	renderCaches(&b, sp.Caches)
 	renderSettings(&b, sp.SettingsSpec)
 	// One tls block: the lowest TLS version of the settings and the acme block of the HTTPS setup are in the same
 	// directive, and a directive can be written only once.
@@ -393,7 +399,7 @@ func (s *Store) SaveServer(sp ServerSpec) (old []byte, err error) {
 	} else {
 		old = nil
 	}
-	if len(sp.PHP) == 0 && len(sp.Listeners) == 0 && len(sp.Upstreams) == 0 && sp.HTTPS == nil && sp.SettingsSpec.IsEmpty() {
+	if len(sp.PHP) == 0 && len(sp.Listeners) == 0 && len(sp.Upstreams) == 0 && len(sp.Caches) == 0 && sp.HTTPS == nil && sp.SettingsSpec.IsEmpty() {
 		if old == nil {
 			return nil, nil
 		}

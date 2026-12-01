@@ -117,6 +117,7 @@ type backend struct {
 	firstFail time.Time
 	downUntil time.Time
 	probeDown atomic.Bool // the active check says down
+	probed    atomic.Bool // the active check has finished at least one probe
 }
 
 // New builds an upstream. It reads the TLS files and starts the health checks.
@@ -275,6 +276,11 @@ func (b *backend) succeeded() {
 type BackendStatus struct {
 	Address string
 	Healthy bool
+	// Checked is false until there is something to base Healthy on: the first health probe has finished or, with no
+	// health check, a request has been sent. Until then Healthy only means "not known to be down".
+	Checked bool
+	// Probing says the upstream has a health check, so Checked becomes true by itself.
+	Probing bool
 	Active  int64
 	Weight  int
 	// Requests and Failures count requests sent to the backend (retries
@@ -288,7 +294,8 @@ func (u *Upstream) Status() []BackendStatus {
 	out := make([]BackendStatus, len(u.backends))
 	for i, b := range u.backends {
 		out[i] = BackendStatus{Address: b.spec.Address, Healthy: b.usable(now), Active: b.state.Load(), Weight: b.spec.Weight,
-			Requests: b.requests.Load(), Failures: b.failures.Load()}
+			Requests: b.requests.Load(), Failures: b.failures.Load(),
+			Probing: u.cfg.Health != nil, Checked: b.probed.Load() || b.requests.Load() > 0}
 	}
 	return out
 }

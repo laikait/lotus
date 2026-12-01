@@ -318,12 +318,22 @@ func (in *Installer) ionTarget(version string) (ionTarget, error) {
 	if err != nil {
 		return ionTarget{}, err
 	}
+	if v.Found {
+		return ionTarget{}, errIonFound
+	}
 	return ionTarget{dir: v.Dir, ini: v.Ini, exe: v.Exe, version: v.Version}, nil
 }
+
+// errIonFound is why the loader is not offered for a PHP that was found on the computer: it would be written into the
+// other tool's ext folder.
+var errIonFound = errors.New("the ionCube Loader is not offered for a PHP that was found on this computer, because it would be written into that PHP's own folder. Install this version from the panel to use the loader")
 
 // IonCube reports the ionCube Loader's state for an installed version.
 func (in *Installer) IonCube(version string) (IonCubeState, error) {
 	t, err := in.ionTarget(version)
+	if errors.Is(err, errIonFound) {
+		return IonCubeState{Available: false, Message: err.Error()}, nil
+	}
 	if err != nil {
 		return IonCubeState{}, err
 	}

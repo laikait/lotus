@@ -30,7 +30,8 @@ type Meta struct {
 	Source      string    `json:"source"`
 	SHA256      string    `json:"sha256"`
 	InstalledAt time.Time `json:"installed_at"`
-	Exe         string    `json:"exe,omitempty"` // Linux: the system's php-cgi this version uses
+	Exe         string    `json:"exe,omitempty"`     // Linux: the system's php-cgi this version uses
+	PHPDir      string    `json:"php_dir,omitempty"` // Windows, a PHP found on the computer: its own folder, used where it is
 }
 
 // Installed is a version found in the PHP home.
@@ -40,6 +41,11 @@ type Installed struct {
 	Exe         string    `json:"exe"`
 	Ini         string    `json:"ini"`
 	InstalledAt time.Time `json:"installed_at"`
+	// PHPDir is the folder with php-cgi.exe and its ext folder. It is Dir for a version LOTUS installed; for one that
+	// was found on the computer (Found) it is that PHP's own folder, which LOTUS never changes or deletes: Dir then
+	// holds only LOTUS's php.ini copy and marker.
+	PHPDir string `json:"php_dir"`
+	Found  bool   `json:"found"`
 }
 
 // Progress is called while an install runs: a percentage (0 to 100) and a short sentence.
@@ -58,41 +64,65 @@ func (in *Installer) runtimeCheck() error {
 	return RuntimeCheck()
 }
 
-// Dir is the folder of one version. The version is checked, so the result is always directly under Home.
-func (in *Installer) Dir(version string) (string, error) {
-	if !ValidVersion(version) {
-		return "", ErrNotInstalled
+// homes are the folders that hold versions, in the order they are read: where new installs go (InstallDir, when set),
+// then Home (LOTUS's own folder: earlier installs, and the marker and php.ini copy of a PHP found on the computer).
+func (in *Installer) homes() []string {
+	if in.InstallDir != "" && !samePath(in.InstallDir, in.Home) {
+		return []string{in.InstallDir, in.Home}
 	}
-	return filepath.Join(in.Home, version), nil
+	return []string{in.Home}
 }
 
-// List returns the installed versions, newest first.
+// installBase is the folder a new install goes into.
+func (in *Installer) installBase() string {
+	if in.InstallDir != "" {
+		return in.InstallDir
+	}
+	return in.Home
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+// List returns the installed versions, newest first. A version in two folders is listed once (the first wins).
 func (in *Installer) List() ([]Installed, error) {
-	entries, err := os.ReadDir(in.Home)
-	if errors.Is(err, os.ErrNotExist) {
-		return []Installed{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	out := []Installed{}
-	for _, e := range entries {
-		if !e.IsDir() || !ValidVersion(e.Name()) {
+	seen := map[string]bool{}
+	for _, home := range in.homes() {
+		entries, err := os.ReadDir(home)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		dir := filepath.Join(in.Home, e.Name())
-		data, err := os.ReadFile(filepath.Join(dir, metaFile))
 		if err != nil {
-			continue
+			return nil, err
 		}
-		var m Meta
-		if json.Unmarshal(data, &m) != nil || m.Version != e.Name() {
-			continue
+		for _, e := range entries {
+			if !e.IsDir() || !ValidVersion(e.Name()) || seen[e.Name()] {
+				continue
+			}
+			dir := filepath.Join(home, e.Name())
+			data, err := os.ReadFile(filepath.Join(dir, metaFile))
+			if err != nil {
+				continue
+			}
+			var m Meta
+			if json.Unmarshal(data, &m) != nil || m.Version != e.Name() {
+				continue
+			}
+			v := Installed{Version: m.Version, Dir: dir, Exe: filepath.Join(dir, ExeName), Ini: filepath.Join(dir, "php.ini"), InstalledAt: m.InstalledAt, PHPDir: dir}
+			if m.PHPDir != "" { // found on the computer: it runs where it is
+				if !filepath.IsAbs(m.PHPDir) {
+					continue
+				}
+				v.PHPDir, v.Exe, v.Found = m.PHPDir, filepath.Join(m.PHPDir, ExeName), true
+			}
+			if _, err := os.Stat(v.Exe); err != nil {
+				continue
+			}
+			seen[e.Name()] = true
+			out = append(out, v)
 		}
-		if _, err := os.Stat(filepath.Join(dir, ExeName)); err != nil {
-			continue
-		}
-		out = append(out, Installed{Version: m.Version, Dir: dir, Exe: filepath.Join(dir, ExeName), Ini: filepath.Join(dir, "php.ini"), InstalledAt: m.InstalledAt})
 	}
 	sort.Slice(out, func(i, j int) bool { return versionLess(out[j].Version, out[i].Version) })
 	return out, nil
@@ -149,15 +179,19 @@ func (in *Installer) Install(ctx context.Context, version string, progress Progr
 	if want == nil {
 		return ErrUnknownVersion
 	}
-	target := filepath.Join(in.Home, want.Version)
+	if _, err := in.Get(want.Version); err == nil {
+		return ErrInstalled
+	}
+	base := in.installBase()
+	target := filepath.Join(base, want.Version)
 	if _, err := os.Stat(target); err == nil {
 		return ErrInstalled
 	}
-	if err := os.MkdirAll(in.Home, 0o755); err != nil {
+	if err := in.prepareBase(base); err != nil {
 		return err
 	}
 
-	zipFile, err := os.CreateTemp(in.Home, ".download-*.zip")
+	zipFile, err := os.CreateTemp(base, ".download-*.zip")
 	if err != nil {
 		return err
 	}

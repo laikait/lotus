@@ -48,6 +48,7 @@ func (u *Upstream) healthLoop(b *backend) {
 				u.log.Warn("backend failed its health checks", "backend", b.spec.Address)
 			}
 		}
+		b.probed.Store(true)
 		if !sleep(u.stop, interval) {
 			return
 		}

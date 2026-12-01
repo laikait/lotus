@@ -271,3 +271,12 @@ func TestLinuxDnfCandidates(t *testing.T) {
 		t.Error("no package manager and nothing found should be an error")
 	}
 }
+
+func TestLinuxLooksForPHPWhereDistributionsAndPanelsPutIt(t *testing.T) {
+	have := strings.Join(defaultSearchGlobs, " ")
+	for _, want := range []string{"/usr/bin/php-cgi", "/opt/remi/php[0-9]*", "/usr/local/php*/bin/php-cgi", "/opt/php*/bin/php-cgi", "/opt/plesk/php/*/bin/php-cgi", "/opt/cpanel/ea-php*/root/usr/bin/php-cgi"} {
+		if !strings.Contains(have, want) {
+			t.Errorf("the search places lack %s", want)
+		}
+	}
+}

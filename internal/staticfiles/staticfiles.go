@@ -30,6 +30,7 @@ type Handler struct {
 	log    *slog.Logger
 	mimeBy map[string]string
 	pre    []string // codings of the precompressed copies served, in the server's order
+	errFn  func(w http.ResponseWriter, r *http.Request, message string, status int)
 }
 
 // Options configure a Handler.
@@ -44,6 +45,9 @@ type Options struct {
 	// copy (file.css.br, .zst, .gz) is served in place of the file when the
 	// client accepts that coding, in the server's order of preference.
 	Precompressed []string
+	// ErrorFn writes an error response (the status and a short plain message). Nil: http.Error. The server gives its
+	// own pages here.
+	ErrorFn func(w http.ResponseWriter, r *http.Request, message string, status int)
 }
 
 // extensions of precompressed copies.
@@ -51,7 +55,7 @@ var copyExt = map[string]string{compress.Brotli: ".br", compress.Zstd: ".zst", c
 
 // New creates a handler that serves files from res.
 func New(res *fspath.Resolver, opts Options) *Handler {
-	h := &Handler{res: res, index: opts.Index, log: opts.Logger, mimeBy: map[string]string{}}
+	h := &Handler{res: res, index: opts.Index, log: opts.Logger, mimeBy: map[string]string{}, errFn: opts.ErrorFn}
 	if len(h.index) == 0 {
 		h.index = []string{"index.html"}
 	}
@@ -198,6 +202,10 @@ func (h *Handler) ServeWith(w http.ResponseWriter, r *http.Request, refuse func(
 		}
 		if p.err != nil && h.log != nil {
 			h.log.Error("static file error", "path", r.URL.Path, "error", p.err)
+		}
+		if h.errFn != nil {
+			h.errFn(w, r, p.Message, p.Status)
+			return
 		}
 		http.Error(w, p.Message, p.Status)
 	}

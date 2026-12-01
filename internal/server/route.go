@@ -67,7 +67,7 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 		w := w0
 		if hops > maxInternalRedirects {
 			rt.log.Error("too many internal redirects", "code", "LOTUS-RT-0001", "uri", r.RequestURI)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+			httpError(w, r, "internal server error", http.StatusInternalServerError)
 			return
 		}
 
@@ -214,7 +214,7 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 				req.Body, req.ContentLength = http.NoBody, 0
 			} else {
 				if req.ContentLength > maxBody {
-					http.Error(out, "request body too large", http.StatusRequestEntityTooLarge)
+					httpError(out, r, "request body too large", http.StatusRequestEntityTooLarge)
 					return target{}, false
 				}
 				req.Body = http.MaxBytesReader(w, origBody, maxBody)
@@ -233,14 +233,14 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 					if rw.Flag != model.RewriteRedirect && rw.Flag != model.RewritePermanent {
 						path, query, hasQuery, err := router.ExpandInternal(rw.Target, &rv)
 						if err != nil {
-							http.Error(out, "bad request", http.StatusBadRequest)
+							httpError(out, r, "bad request", http.StatusBadRequest)
 							return target{}, false
 						}
 						return rt.nextTarget(out, req, path, query, hasQuery)
 					}
 					text, err := router.Expand(rw.Target, &rv)
 					if err != nil {
-						http.Error(out, "bad request", http.StatusBadRequest)
+						httpError(out, r, "bad request", http.StatusBadRequest)
 						return target{}, false
 					}
 					status := http.StatusFound
@@ -249,7 +249,7 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 					}
 					if text == "" {
 						rt.log.Error("rewrite: a redirect needs a target", "pattern", rw.Pattern)
-						http.Error(out, "internal server error", http.StatusInternalServerError)
+						httpError(out, r, "internal server error", http.StatusInternalServerError)
 						return target{}, false
 					}
 					w.Header().Set("Location", text)
@@ -274,7 +274,7 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 
 			default:
 				if files == nil {
-					http.Error(out, "404 page not found", http.StatusNotFound)
+					httpError(out, r, "404 page not found", http.StatusNotFound)
 					return target{}, false
 				}
 				return serveFiles(req)
@@ -311,7 +311,7 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 				named := router.FindNamed(rt.site.Named, page)
 				if named == nil {
 					rt.log.Error("error_page: no such named route", "route", page)
-					http.Error(w, "internal server error", http.StatusInternalServerError)
+					httpError(w, r, "internal server error", http.StatusInternalServerError)
 					return
 				}
 				cur = target{path: cur.path, query: cur.query, named: named}
@@ -343,7 +343,7 @@ func (rt *siteRuntime) nextTarget(w http.ResponseWriter, r *http.Request, path, 
 		named := router.FindNamed(rt.site.Named, path)
 		if named == nil {
 			rt.log.Error("no such named route", "route", path)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+			httpError(w, r, "internal server error", http.StatusInternalServerError)
 			return target{}, false
 		}
 		return target{path: router.NormalizePath(r.URL.Path), query: r.URL.RawQuery, named: named}, true
@@ -363,7 +363,7 @@ func (rt *siteRuntime) tryFiles(w http.ResponseWriter, r *http.Request, list []s
 	for _, cand := range list[:last] {
 		expanded, _, _, err := router.ExpandInternal(cand, vars)
 		if err != nil {
-			http.Error(w, "bad request", http.StatusBadRequest)
+			httpError(w, r, "bad request", http.StatusBadRequest)
 			return target{}, false
 		}
 		if files == nil {
@@ -384,14 +384,14 @@ func (rt *siteRuntime) tryFiles(w http.ResponseWriter, r *http.Request, list []s
 
 	fallback, query, hasQuery, err := router.ExpandInternal(list[last], vars)
 	if err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+		httpError(w, r, "bad request", http.StatusBadRequest)
 		return target{}, false
 	}
 	if strings.HasPrefix(fallback, "=") {
 		code, err := strconv.Atoi(fallback[1:])
 		if err != nil || code < 200 || code > 599 {
 			rt.log.Error("try_files: bad status in last entry", "entry", fallback)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+			httpError(w, r, "internal server error", http.StatusInternalServerError)
 			return target{}, false
 		}
 		rt.status(w, r, code, "")
@@ -406,19 +406,19 @@ func (rt *siteRuntime) tryFiles(w http.ResponseWriter, r *http.Request, list []s
 func (rt *siteRuntime) respond(w, out http.ResponseWriter, r *http.Request, ret *model.Return, vars *router.Vars) {
 	if ret.Status < 200 {
 		rt.log.Error("return: informational status codes can't be a final response", "status", ret.Status)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		httpError(w, r, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	text, err := router.Expand(ret.Target, vars)
 	if err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+		httpError(w, r, "bad request", http.StatusBadRequest)
 		return
 	}
 	switch ret.Status {
 	case 301, 302, 303, 307, 308:
 		if text == "" {
 			rt.log.Error("return: a redirect needs a target", "status", ret.Status)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
+			httpError(w, r, "internal server error", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Location", text)
@@ -435,6 +435,10 @@ func (rt *siteRuntime) respond(w, out http.ResponseWriter, r *http.Request, ret 
 // status writes a plain-text response. An empty body gets the standard status text.
 func (rt *siteRuntime) status(w http.ResponseWriter, r *http.Request, code int, body string) {
 	if body == "" && bodyAllowed(code) {
+		if wantsHTML(r) {
+			httpError(w, r, "", code) // the page for the status; a configured `return 404 "text"` keeps its own text
+			return
+		}
 		body = http.StatusText(code)
 	}
 	h := w.Header()

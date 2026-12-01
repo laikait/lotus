@@ -56,7 +56,10 @@ type Spec struct {
 	ErrorPages      map[string]string `json:"error_pages,omitempty"` // "404" -> "/404.html"
 	AccessLog       string            `json:"access_log,omitempty"`
 	ErrorLog        string            `json:"error_log,omitempty"`
-	Listeners       []string          `json:"listeners,omitempty"` // names of the listeners the site answers on; empty: all
+	Listeners       []string          `json:"listeners,omitempty"`   // names of the listeners the site answers on; empty: all
+	CacheZone       string            `json:"cache_zone,omitempty"`  // a cache zone (Cache page) for a PHP or proxy site
+	CacheTTL        string            `json:"cache_ttl,omitempty"`   // how long a response stays fresh when the backend says nothing
+	CacheStale      string            `json:"cache_stale,omitempty"` // how long an old copy may be served while the backend fails
 }
 
 // Entry is a site file found in the folder.
@@ -485,8 +488,7 @@ func makeRoot(sp Spec) {
 		}
 		page := filepath.Join(dir, "index.php")
 		if _, err := os.Stat(page); err != nil {
-			body := "<?php\necho '<h1>" + sp.Name + "</h1><p>PHP ' . PHP_VERSION . ' is served by LOTUS.</p>';\n"
-			_ = os.WriteFile(page, []byte(body), 0o644)
+			_ = os.WriteFile(page, []byte(WelcomePage(WelcomeSite, sp.Name, true)), 0o644)
 		}
 		return
 	}
@@ -496,8 +498,7 @@ func makeRoot(sp Spec) {
 		}
 		page := filepath.Join(dir, "index.html")
 		if _, err := os.Stat(page); err != nil {
-			body := "<!doctype html>\n<meta charset=\"utf-8\">\n<title>" + sp.Name + "</title>\n<h1>" + sp.Name + "</h1>\n<p>This site is served by LOTUS.</p>\n"
-			_ = os.WriteFile(page, []byte(body), 0o644)
+			_ = os.WriteFile(page, []byte(WelcomePage(WelcomeSite, sp.Name, false)), 0o644)
 		}
 	}
 }

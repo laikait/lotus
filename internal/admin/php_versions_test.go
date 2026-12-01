@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -333,5 +334,123 @@ func TestIonCubeThroughTheAPI(t *testing.T) {
 	}
 	if rec = e.do("POST", "/v1/php-versions/8.3.99/ioncube", `{"action":"enable"}`, vcsrf, vcookie); rec.Code != 403 {
 		t.Errorf("viewer change: %d", rec.Code)
+	}
+}
+
+// fakeDetector is a fakeInstaller that also finds a PHP on the computer.
+type fakeDetector struct {
+	*fakeInstaller
+	found []phpinstall.Detected
+	used  []string
+}
+
+func (f *fakeDetector) Detected(context.Context) ([]phpinstall.Detected, error) { return f.found, nil }
+func (f *fakeDetector) Use(_ context.Context, token string, p phpinstall.Progress) error {
+	p(50, "Making a php.ini of its own")
+	for _, d := range f.found {
+		if d.Token == token {
+			f.mu.Lock()
+			f.installed[d.Version] = true
+			f.used = append(f.used, token)
+			f.mu.Unlock()
+			return nil
+		}
+	}
+	return phpinstall.ErrNotDetected
+}
+
+func TestAPHPAlreadyOnTheComputerIsListedAndUsedByToken(t *testing.T) {
+	e, dir, cookie, csrf := siteEnv(t)
+	det := &fakeDetector{fakeInstaller: newFake(filepath.Join(dir, "php")), found: []phpinstall.Detected{
+		{Token: "0123456789abcdef", Version: "8.2.12", Exe: `C:\xampp\php\php-cgi.exe`, Dir: `C:\xampp\php`, Source: "XAMPP", Writable: true},
+	}}
+	e.srv.opts.PHPInstall = det
+
+	rec := e.do("GET", "/v1/php-versions", "", "", cookie)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"detected":[{"token":"0123456789abcdef","version":"8.2.12"`) || !strings.Contains(rec.Body.String(), `"writable":true`) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+
+	// Only a token from the list is accepted: a path, a short or odd token, a viewer and a missing CSRF token are not.
+	for name, body := range map[string]string{
+		"a path":         `{"token":"C:/xampp/php/php-cgi.exe"}`,
+		"a short token":  `{"token":"abc"}`,
+		"upper case":     `{"token":"0123456789ABCDEF"}`,
+		"no token":       `{}`,
+		"another number": `{"token":"ffffffffffffffff"}`,
+	} {
+		rec := e.do("POST", "/v1/php-versions/use", body, csrf, cookie)
+		if name == "another number" {
+			// A well-formed token that is not in the list starts a job that fails with "not found any more".
+			if rec.Code != 202 {
+				t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+			}
+			continue
+		}
+		if rec.Code != 422 {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if len(det.used) != 0 {
+		t.Fatalf("something was used by a bad request: %v", det.used)
+	}
+	waitJobs(t, e, cookie)
+
+	if rec := e.do("POST", "/v1/php-versions/use", `{"token":"0123456789abcdef"}`, "", cookie); rec.Code == 202 {
+		t.Errorf("accepted without a CSRF token: %d", rec.Code)
+	}
+	for i := 0; i < 200; i++ { // the job of the unknown token may still be running: one install at a time
+		if rec = e.do("POST", "/v1/php-versions/use", `{"token":"0123456789abcdef"}`, csrf, cookie); rec.Code != 409 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rec.Code != 202 {
+		t.Fatalf("use: %d %s", rec.Code, rec.Body)
+	}
+	// Jobs run in the background; the fake clock gives them all one start time, so the page's "latest job" can't tell
+	// them apart. Wait for what the job does instead.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		det.mu.Lock()
+		n := len(det.used)
+		det.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the PHP was never used: %d", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rec := e.do("GET", "/v1/php-versions", "", "", cookie); !strings.Contains(rec.Body.String(), `"installed":[{"version":"8.2.12"`) {
+		t.Errorf("after use: %s", rec.Body)
+	}
+}
+
+func TestUseIsNotOfferedWhereThereIsNothingToFind(t *testing.T) {
+	e, dir, cookie, csrf := siteEnv(t)
+	e.srv.opts.PHPInstall = newFake(filepath.Join(dir, "php")) // no PHPDetector
+	if rec := e.do("POST", "/v1/php-versions/use", `{"token":"0123456789abcdef"}`, csrf, cookie); rec.Code != 404 {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/v1/php-versions", "", "", cookie); !strings.Contains(rec.Body.String(), `"detected":[]`) {
+		t.Errorf("list: %s", rec.Body)
+	}
+}
+
+// waitJobs waits until no PHP job is running (the page polls one job; a test waits for all).
+func waitJobs(t *testing.T, e *env, cookie *http.Cookie) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec := e.do("GET", "/v1/php-versions", "", "", cookie)
+		if !strings.Contains(rec.Body.String(), `"state":"running"`) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a job never finished: %s", rec.Body)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

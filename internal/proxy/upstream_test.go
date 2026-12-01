@@ -550,3 +550,28 @@ func TestClientGoingAwayDoesNotCountAgainstTheBackend(t *testing.T) {
 	}
 	var _ tls.Config
 }
+
+// A backend is not "up" before anything is known: with a health check that is until the first probe has finished,
+// without one until a request has been sent.
+func TestStatusSaysCheckedOnlyOnceSomethingIsKnown(t *testing.T) {
+	a := backendServer(t, "a", nil)
+
+	plain := newUp(t, Config{Backends: []BackendSpec{spec(a, 1)}})
+	if st := plain.Status()[0]; st.Checked || st.Probing {
+		t.Errorf("a new group without a health check: %+v", st)
+	}
+	get(t, plain, "GET", "/", nil, nil)
+	if st := plain.Status()[0]; !st.Checked || st.Probing || !st.Healthy {
+		t.Errorf("after a request: %+v", st)
+	}
+
+	probed := newUp(t, Config{Backends: []BackendSpec{spec(a, 1)},
+		Health: &HealthSpec{Path: "/", Interval: 40 * time.Millisecond, Timeout: time.Second}})
+	if st := probed.Status()[0]; !st.Probing {
+		t.Errorf("a group with a health check: %+v", st)
+	}
+	waitFor(t, "the first probe", func() bool { return probed.Status()[0].Checked })
+	if st := probed.Status()[0]; !st.Healthy {
+		t.Errorf("after the probe: %+v", st)
+	}
+}

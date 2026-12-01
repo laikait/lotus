@@ -72,11 +72,33 @@
     return api("GET", "/v1/status").then(function (s) { showRestartBanner(s.restart_required); }).catch(function () {});
   }
 
+  // The menu is a drawer on a narrow screen: the button opens it; a link, the dimmed page or Esc close it.
+  function closeDrawer() {
+    document.body.classList.remove("drawer-open");
+    $("scrim").hidden = true;
+    $("menu-btn").setAttribute("aria-expanded", "false");
+  }
+  function openDrawer() {
+    document.body.classList.add("drawer-open");
+    $("scrim").hidden = false;
+    $("menu-btn").setAttribute("aria-expanded", "true");
+    var cur = document.querySelector('#nav a[aria-current="page"]') || document.querySelector("#nav a");
+    if (cur) cur.focus();
+  }
+  $("menu-btn").addEventListener("click", function () {
+    if (document.body.classList.contains("drawer-open")) closeDrawer(); else openDrawer();
+  });
+  $("scrim").addEventListener("click", closeDrawer);
+  $("nav").addEventListener("click", function (ev) { if (ev.target.closest("a")) closeDrawer(); });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && document.body.classList.contains("drawer-open")) { closeDrawer(); $("menu-btn").focus(); }
+  });
+
   function signedOut() {
     csrf = ""; role = "";
     showRestartBanner([]);
     $("login").hidden = false;
-    ["nav", "logout", "who"].forEach(function (id) { $(id).hidden = true; });
+    $("side").hidden = true; $("topbar").hidden = true; closeDrawer();
     document.querySelectorAll("[data-page]").forEach(function (p) { p.hidden = true; });
   }
 
@@ -135,6 +157,7 @@
   function stat(k, v) {
     var d = el("div", null, "stat");
     d.appendChild(el("div", k, "k")); d.appendChild(el("div", v, "v"));
+    d.title = k + ": " + v; // a long text is cut at the end of the line; this shows all of it
     return d;
   }
 
@@ -204,6 +227,9 @@
   var defaultPHP = "";
   var listenerNames = [];
   var upstreamNames = [];
+  var upstreamInfo = {};
+  var cacheNames = [];
+  var cacheEditing = null;
   var TEMPLATE_NAMES = { static: "Static files", php: "PHP", wordpress: "WordPress", laravel: "Laravel", symfony: "Symfony", lphp: "LPHP", drupal: "Drupal", joomla: "Joomla", proxy: "Reverse proxy" };
   var TEMPLATE_NOTES = {
     static: "Serves the files of the web directory.",
@@ -225,6 +251,8 @@
       defaultPHP = d.default_php || "";
       listenerNames = d.listeners || [];
       upstreamNames = d.upstreams || [];
+      upstreamInfo = d.upstream_info || {};
+      cacheNames = d.cache_zones || [];
       var hint = $("site-hint");
       hint.textContent = d.hint || ""; hint.hidden = !d.hint;
       var admin = role === "admin";
@@ -325,6 +353,14 @@
     if (s.proxy_group && groups.indexOf(s.proxy_group) < 0) groups.push(s.proxy_group);
     groups.forEach(function (n) { var o = el("option", "Group " + n); o.value = n; gsel.appendChild(o); });
     gsel.value = s.proxy_group || "";
+    var csel = $("f-cachezone");
+    csel.replaceChildren();
+    var nocache = el("option", "No cache"); nocache.value = ""; csel.appendChild(nocache);
+    var zones = cacheNames.slice();
+    if (s.cache_zone && zones.indexOf(s.cache_zone) < 0) zones.push(s.cache_zone);
+    zones.forEach(function (n) { var o = el("option", "Zone " + n); o.value = n; csel.appendChild(o); });
+    csel.value = s.cache_zone || "";
+    $("f-cachettl").value = s.cache_ttl || ""; $("f-cachestale").value = s.cache_stale || "";
     $("f-rate").value = s.rate_requests || 0;
     setSel("f-per", s.rate_per || "1s");
     $("f-burst").value = s.rate_burst || 0;
@@ -351,13 +387,25 @@
     $("f-proxy-wrap").hidden = t !== "proxy";
     var grouped = $("f-group").value !== "";
     $("f-proxy-one").hidden = grouped;
+    var gi = $("f-group-info"), g = upstreamInfo[$("f-group").value];
+    gi.hidden = !grouped;
+    gi.textContent = !grouped ? "" : g
+      ? "Requests are spread over " + g.servers.length + " server" + (g.servers.length === 1 ? "" : "s") + " (" + g.balance.replace("_", " ") + "): " + g.servers.join(", ") + ". Change the group on the Load Balancer page."
+      : "The servers of this group are set on the Load Balancer page.";
     $("f-proxy").required = t === "proxy" && !grouped;
+    var cacheable = isPHP || t === "proxy", zoned = $("f-cachezone").value !== "";
+    $("f-cache-wrap").hidden = !cacheable;
+    $("f-cache-more").hidden = !cacheable || !zoned;
+    var ch = $("f-cache-hint");
+    ch.hidden = !cacheable || zoned || cacheNames.length > 0;
+    ch.textContent = "There is no cache zone yet. Make one on the Cache page, then pick it here.";
     $("f-root-wrap").hidden = !!editing || t === "proxy";
     if (!editing && isPHP && $("f-index").value === "index.html") $("f-index").value = "index.php, index.html";
     if (!editing && !isPHP && $("f-index").value === "index.php, index.html") $("f-index").value = "index.html";
   }
   $("f-template").addEventListener("change", showTemplate);
   $("f-group").addEventListener("change", showTemplate);
+  $("f-cachezone").addEventListener("change", showTemplate);
 
   function advancedBody() {
     var ep = {};
@@ -370,6 +418,9 @@
       php_backend: $("f-php-wrap").hidden ? "" : $("f-php").value,
       proxy_url: t === "proxy" && $("f-group").value === "" ? $("f-proxy").value.trim() : "",
       proxy_group: t === "proxy" ? $("f-group").value : "",
+      cache_zone: $("f-cache-wrap").hidden ? "" : $("f-cachezone").value,
+      cache_ttl: $("f-cache-wrap").hidden || $("f-cachezone").value === "" ? "" : $("f-cachettl").value.trim(),
+      cache_stale: $("f-cache-wrap").hidden || $("f-cachezone").value === "" ? "" : $("f-cachestale").value.trim(),
       rate_requests: parseInt($("f-rate").value, 10) || 0,
       rate_per: $("f-per").value,
       rate_burst: parseInt($("f-burst").value, 10) || 0,
@@ -550,15 +601,88 @@
   // ---- cache ----
 
   function loadCache() {
+    refreshCacheZones();
     return api("GET", "/v1/cache").then(function (zones) {
       fillRows("cache-rows", (zones || []).map(function (z) {
         return [z.zone, z.entries, bytes(z.bytes) + " of " + bytes(z.max_bytes), z.hits, z.misses, z.stale, z.evictions, z.purged];
-      }), 8, "No cache zones. Add a cache block to the configuration.");
+      }), 8, "Nothing is running yet. Add a zone above.");
       var sel = $("p-zone");
       sel.replaceChildren();
       (zones || []).forEach(function (z) { var o = el("option", z.zone); o.value = z.zone; sel.appendChild(o); });
       $("purge-form").hidden = role !== "admin" || !zones || !zones.length;
     }).catch(failed);
+  }
+
+  function refreshCacheZones() {
+    return api("GET", "/v1/cache-zones").then(function (data) {
+      var canEdit = role === "admin" && data.editable;
+      $("cache-add").hidden = !canEdit;
+      if (!canEdit) closeCacheForm();
+      var rows = (data.zones || []).map(function (z) {
+        var act = el("div", null, "row-actions");
+        if (z.source === "managed" && canEdit) {
+          var edit = el("button", "Edit", "btn btn-quiet");
+          edit.type = "button"; edit.setAttribute("aria-label", "Edit the zone " + z.name);
+          edit.addEventListener("click", function () { openCacheForm(z); });
+          var del = el("button", "Delete", "btn btn-danger");
+          del.type = "button"; del.setAttribute("aria-label", "Delete the zone " + z.name);
+          del.addEventListener("click", function () { deleteCacheZone(z); });
+          act.appendChild(edit); act.appendChild(del);
+        } else if (z.source === "config" && role === "admin") {
+          act.appendChild(el("span", "In a configuration file on the server", "muted"));
+        }
+        return [z.name, z.max_size, z.max_entry_size, (z.used_by || []).length ? z.used_by.join(", ") : "-", z.source === "managed" ? "Here" : "A configuration file", act];
+      });
+      fillRows("cz-rows", rows, 6, "No zones yet. A zone lets PHP and proxy sites keep their answers in memory.");
+    }).catch(failed);
+  }
+
+  function openCacheForm(z) {
+    cacheEditing = z ? z.name : null;
+    $("cz-form-title").textContent = z ? "Edit " + z.name : "Add a zone";
+    $("cz-name").value = z ? z.name : ""; $("cz-name").readOnly = !!z;
+    var sp = z && z.spec ? z.spec : {};
+    $("cz-size").value = sp.max_size || ""; $("cz-entry").value = sp.max_entry_size || "";
+    $("cz-errors").hidden = true;
+    $("cz-form").hidden = false;
+    (z ? $("cz-size") : $("cz-name")).focus();
+  }
+
+  function closeCacheForm() { $("cz-form").hidden = true; cacheEditing = null; }
+
+  $("cache-add").addEventListener("click", function () { openCacheForm(null); });
+  $("cz-cancel").addEventListener("click", closeCacheForm);
+
+  $("cz-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var name = cacheEditing || $("cz-name").value.trim();
+    var btn = $("cz-save");
+    btn.disabled = true; $("cz-errors").hidden = true;
+    var body = {};
+    if ($("cz-size").value.trim()) body.max_size = $("cz-size").value.trim();
+    if ($("cz-entry").value.trim()) body.max_entry_size = $("cz-entry").value.trim();
+    api("PUT", "/v1/cache-zones/" + encodeURIComponent(name), body).then(function () {
+      toast(cacheEditing ? "Zone changed and applied." : "Zone added and applied.");
+      closeCacheForm();
+      return loadCache();
+    }).catch(function (e) {
+      if (e.status === 401) { signedOut(); return; }
+      var box = $("cz-errors"); box.replaceChildren();
+      box.appendChild(el("div", e.message));
+      var list = e.data && e.data.diagnostics;
+      if (Array.isArray(list)) list.slice(0, 6).forEach(function (d) { box.appendChild(el("div", (d.where ? d.where + ": " : "") + d.message)); });
+      box.hidden = false;
+    }).then(function () { btn.disabled = false; });
+  });
+
+  function deleteCacheZone(z) {
+    if ((z.used_by || []).length) { toast("The zone " + z.name + " is used by " + z.used_by.join(", ") + ". Change those sites first.", "bad"); return; }
+    ask("Delete the zone " + z.name + "? Everything stored in it is dropped; no site uses it.", "Delete").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/cache-zones/" + encodeURIComponent(z.name))
+        .then(function () { toast("Zone " + z.name + " deleted."); return loadCache(); })
+        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
   }
 
   function syncPurgeForm() { $("p-path-wrap").hidden = $("p-what").value === "all"; }
@@ -645,6 +769,21 @@
           }
           box.appendChild(mk); box.appendChild(rm);
         }
+        if (v.found) { // a PHP LOTUS did not install: only the ini copy is LOTUS's
+          var rmf = box.querySelector(".btn-danger");
+          if (rmf) {
+            rmf.textContent = "Forget";
+            rmf.setAttribute("aria-label", "Forget PHP " + v.version);
+            var rmf2 = rmf.cloneNode(true); // drop the click handler made above
+            rmf.replaceWith(rmf2);
+            rmf2.addEventListener("click", function () {
+              ask("Forget PHP " + v.version + "? LOTUS stops using it and deletes only its own php.ini copy. The PHP in " + v.php_dir + " is not touched.", "Forget").then(function (yes) {
+                if (!yes) return;
+                act_(rmf2, api("DELETE", "/v1/php-versions/" + encodeURIComponent(v.version)), "PHP " + v.version + " forgotten.", loadPHPVersions);
+              });
+            });
+          }
+        }
         var poolCell = el("span", null);
         (v.pools || []).forEach(function (n, i) {
           if (i) poolCell.appendChild(document.createTextNode(", "));
@@ -652,8 +791,25 @@
           if (n === defPool) { poolCell.appendChild(document.createTextNode(" ")); poolCell.appendChild(el("span", "default", "pill ok")); }
         });
         if (!(v.pools || []).length) poolCell.textContent = "-";
-        return ["PHP " + v.version, poolCell, v.dir, box];
+        var where = v.found ? v.php_dir + " (found; LOTUS's php.ini copy is in " + v.dir + ")" : v.dir;
+        return ["PHP " + v.version, poolCell, where, box];
       }), 4, d.supported ? "No PHP installed here yet. Install one below." : "-");
+
+      var det = d.detected || [];
+      $("pv-detected-wrap").hidden = !det.length;
+      fillRows("pv-detected", det.map(function (x) {
+        var cell = el("span", "-");
+        if (admin && d.runtime_ok) {
+          cell = el("button", "Use", "btn");
+          cell.type = "button"; cell.setAttribute("aria-label", "Use PHP " + x.version + " in " + x.dir);
+          cell.addEventListener("click", function () { useDetected(x, cell); });
+        }
+        var from = el("div"); from.appendChild(document.createTextNode(x.source));
+        if (x.writable) {
+          from.appendChild(el("div", "Ordinary users can change files in this folder. The service runs PHP as SYSTEM, so anyone who can replace php-cgi.exe there could run code as SYSTEM.", "error"));
+        }
+        return ["PHP " + x.version, x.dir, from, cell];
+      }), 4, "-");
 
       fillRows("pv-available", (d.available || []).map(function (a) {
         var cell;
@@ -682,6 +838,21 @@
       });
       if (d.job && d.job.state === "running") watchJob(d.job.id, "pv", afterInstall);
     }).catch(failed);
+  }
+
+  // useDetected registers a PHP that is already on the computer. The server is told its token, never a path.
+  function useDetected(x, btn) {
+    var go = function () {
+      btn.disabled = true;
+      api("POST", "/v1/php-versions/use", { token: x.token }).then(function (r) {
+        watchJob(r.job, "pv", afterInstall);
+      }).catch(function (e) {
+        if (e.status === 401) { signedOut(); return; }
+        toast(e.message, "bad");
+      }).then(function () { btn.disabled = false; });
+    };
+    if (!x.writable) { go(); return; }
+    ask("Ordinary users can change files in " + x.dir + ". The service runs PHP as SYSTEM, so anyone who can replace php-cgi.exe there could run code as SYSTEM. Use this PHP anyway?", "Use anyway").then(function (yes) { if (yes) go(); });
   }
 
   function startInstall(version, btn) {
@@ -1062,11 +1233,24 @@
 
   function backendState(b) {
     if (!b.live) return el("span", "not applied yet", "muted");
+    if (!b.live.checked) return el("span", b.live.probing ? "checking..." : "no requests yet, not checked", "muted");
     var txt = (b.live.healthy ? "up" : "down") + ", " + b.live.active + " running, " + b.live.requests + " requests" + (b.live.failures ? ", " + b.live.failures + " failed" : "");
     return el("span", txt, b.live.healthy ? "ok" : "bad");
   }
 
+  // The state of the servers changes by itself (a check finishes, a server goes down): refresh while the page is open and
+  // nobody is typing in the form.
+  var upstreamTimer = null;
   function loadUpstreams() {
+    if (upstreamTimer) clearInterval(upstreamTimer);
+    upstreamTimer = setInterval(function () {
+      if (view !== "upstreams" || !csrf) { clearInterval(upstreamTimer); upstreamTimer = null; return; }
+      if (!document.hidden && $("up-form").hidden) refreshUpstreams();
+    }, 3000);
+    return refreshUpstreams();
+  }
+
+  function refreshUpstreams() {
     return api("GET", "/v1/upstreams").then(function (data) {
       var canEdit = role === "admin" && data.editable;
       $("up-add").hidden = !canEdit;
@@ -1102,7 +1286,7 @@
   function backendRow(b) {
     b = b || {};
     var row = el("div", null, "grid2");
-    row.style.gridTemplateColumns = "minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) auto";
+    row.style.gridTemplateColumns = "minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) 5.5rem";
     row.style.alignItems = "end";
     var a = el("input"); a.type = "text"; a.maxLength = 200; a.placeholder = "http://127.0.0.1:3000"; a.value = b.address || "";
     a.spellcheck = false; a.setAttribute("aria-label", "Server address"); a.setAttribute("data-f", "address"); a.setAttribute("autocapitalize", "off");
@@ -1743,11 +1927,13 @@
 
   function enter(sess) {
     csrf = sess.csrf; role = sess.role;
-    $("who").textContent = sess.user + " (" + sess.role + ")";
+    $("who").textContent = sess.user; $("who").title = sess.user;
+    $("role").textContent = sess.role;
+    $("avatar").textContent = String(sess.user).charAt(0);
     $("reload").hidden = sess.role !== "admin";
     document.querySelectorAll("#nav [data-admin]").forEach(function (a) { a.hidden = sess.role !== "admin"; });
     $("login").hidden = true;
-    ["nav", "logout", "who"].forEach(function (id) { $(id).hidden = false; });
+    $("side").hidden = false; $("topbar").hidden = false;
     return showView(location.hash.slice(1));
   }
 

@@ -113,6 +113,16 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	ui, _ := fs.Sub(uiFiles, "ui")
 	mux.Handle("GET /", http.FileServerFS(ui))
+	// Browsers ask for /favicon.ico by name whatever the page says; they are given the same logo.
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		data, err := fs.ReadFile(ui, "favicon.svg")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = w.Write(data)
+	})
 
 	mux.HandleFunc("POST /v1/login", s.login)
 	mux.HandleFunc("POST /v1/logout", s.auth(RoleViewer, s.logout))
@@ -137,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/php", s.auth(RoleViewer, s.phpStatus))
 	mux.HandleFunc("GET /v1/php-versions", s.auth(RoleViewer, s.phpVersions))
 	mux.HandleFunc("POST /v1/php-versions", s.auth(RoleAdmin, s.phpInstall))
+	mux.HandleFunc("POST /v1/php-versions/use", s.auth(RoleAdmin, s.phpUse))
 	mux.HandleFunc("GET /v1/php-jobs/{id}", s.auth(RoleViewer, s.phpJob))
 	mux.HandleFunc("DELETE /v1/php-versions/{version}", s.auth(RoleAdmin, s.phpRemove))
 	mux.HandleFunc("GET /v1/php-versions/{version}/ini", s.auth(RoleViewer, s.phpIniGet))
@@ -173,6 +184,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/upstreams", s.auth(RoleViewer, s.upstreamList))
 		mux.HandleFunc("PUT /v1/upstreams/{name}", s.auth(RoleAdmin, s.upstreamSave))
 		mux.HandleFunc("DELETE /v1/upstreams/{name}", s.auth(RoleAdmin, s.upstreamDelete))
+		mux.HandleFunc("GET /v1/cache-zones", s.auth(RoleViewer, s.cacheZoneList))
+		mux.HandleFunc("PUT /v1/cache-zones/{name}", s.auth(RoleAdmin, s.cacheZoneSave))
+		mux.HandleFunc("DELETE /v1/cache-zones/{name}", s.auth(RoleAdmin, s.cacheZoneDelete))
 		mux.HandleFunc("GET /v1/https", s.auth(RoleAdmin, s.httpsStatus))
 		mux.HandleFunc("PUT /v1/https", s.auth(RoleAdmin, s.httpsSave))
 		mux.HandleFunc("DELETE /v1/https", s.auth(RoleAdmin, s.httpsDelete))
@@ -199,6 +213,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			h.Set("Cache-Control", "no-store")
+		} else {
+			// The page, script and style are part of the program and change with every version: a browser must not
+			// show an old copy after an upgrade (the files carry no validators, so they are fetched again).
+			h.Set("Cache-Control", "no-cache")
 		}
 		next.ServeHTTP(w, r)
 	})

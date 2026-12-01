@@ -127,7 +127,7 @@ func (a *app) upstreamLive() map[string][]admin.BackendLive {
 	out := make(map[string][]admin.BackendLive, len(status))
 	for name, list := range status {
 		for _, b := range list {
-			out[name] = append(out[name], admin.BackendLive{Address: b.Address, Healthy: b.Healthy, Active: b.Active, Requests: b.Requests, Failures: b.Failures})
+			out[name] = append(out[name], admin.BackendLive{Address: b.Address, Healthy: b.Healthy, Checked: b.Checked, Probing: b.Probing, Active: b.Active, Requests: b.Requests, Failures: b.Failures})
 		}
 	}
 	return out
@@ -369,7 +369,7 @@ func promptPassword(out io.Writer, prompt string) (string, error) {
 // systems get the Linux one too, which reports that it is not supported there).
 func phpManager(home string) admin.PHPInstaller {
 	if runtime.GOOS == "windows" {
-		return &phpinstall.Installer{Home: home}
+		return &phpinstall.Installer{Home: home, InstallDir: phpinstall.DefaultInstallDir()}
 	}
 	return &phpinstall.LinuxManager{Home: home}
 }

@@ -286,7 +286,7 @@ func (rt *siteRuntime) filesWithIndex(root string, index []string) *staticfiles.
 	if res == nil {
 		return nil
 	}
-	h := staticfiles.New(res, staticfiles.Options{Index: index, Logger: rt.log})
+	h := staticfiles.New(res, staticfiles.Options{Index: index, Logger: rt.log, ErrorFn: httpError})
 	rt.extraHandlers.Store(key, h)
 	return h
 }

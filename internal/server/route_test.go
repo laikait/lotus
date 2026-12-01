@@ -81,6 +81,7 @@ func do(t *testing.T, method, url string, hdr map[string]string, body string) (*
 	req, err := http.NewRequest(method, url, strings.NewReader(body))
 	must(t, err)
 	req.Host = "a.test"
+	req.Header.Set("Accept", "text/plain") // the plain-text errors; the pages for browsers are tested in errpage_test.go
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
