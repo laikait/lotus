@@ -28,11 +28,11 @@
     });
   }
 
-  function toast(msg, cls) {
+  function toast(msg, cls, ms) {
     var t = $("toast");
     t.textContent = msg; t.className = "toast " + (cls || "ok"); t.hidden = false;
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(function () { t.hidden = true; }, 6000);
+    toast.timer = setTimeout(function () { t.hidden = true; }, ms || 6000);
   }
 
   // ask shows a confirmation panel inside the page (a modal <dialog>, not the browser's own
@@ -66,9 +66,16 @@
     var ul = $("restart-items");
     ul.replaceChildren();
     (items || []).forEach(function (i) { ul.appendChild(el("li", i)); });
-    $("restart-banner").hidden = !(items && items.length);
+    var pending = !!(items && items.length);
+    $("restart-banner").hidden = !pending;
     $("restart-now").hidden = !(canRestart && role === "admin");
     $("restart-hand").hidden = canRestart;
+    // The same alert in the sidebar (always in view) and a dot on the menu button of a narrow screen.
+    $("side-restart").hidden = !pending;
+    $("side-restart-items").textContent = pending ? items.join("; ") : "";
+    $("side-restart-btn").hidden = !(canRestart && role === "admin");
+    $("side-restart-hand").hidden = canRestart;
+    $("menu-btn").classList.toggle("alert", pending);
   }
 
   function refreshBanner() {
@@ -113,6 +120,7 @@
     });
   }
   $("restart-now").addEventListener("click", restartService);
+  $("side-restart-btn").addEventListener("click", restartService);
   $("server-restart").addEventListener("click", restartService);
 
   // The menu is a drawer on a narrow screen: the button opens it; a link, the dimmed page or Esc close it.
@@ -1450,6 +1458,10 @@
   // The groups of the Settings page. The keys of fields are the names the API uses. A "toggle" group is off until it is
   // written (compression, metrics); a "noReset" group can't be removed (the admin).
   var SETTING_DEFS = [
+    { id: "default_site", title: "Default site",
+      desc: "Which site answers a request for a host name that no site has (for example a new domain you pointed here before making its site, or the server's IP address). Applies at once.",
+      fields: [{ k: "default_site", label: "Default site", type: "select", options: [],
+        hint: "None: such requests get the plain 404 page, and nobody's content shows under a name it does not own. The first site: the first one in the list on the Sites page answers (the older behaviour)." }] },
     { id: "limits", title: "Limits and timeouts", restart: true,
       desc: "How many connections the server accepts and how long it waits for clients. Too high a limit lets one client use up the server; too low a timeout cuts off slow uploads.",
       fields: [
@@ -1502,13 +1514,14 @@
       ] }
   ];
 
-  var SETTING_KEY = { limits: "limits", runtime: "runtime", proxies: "trusted_proxies", tls: "tls_min_version", compression: "compression", admin: "admin", metrics: "metrics" };
+  var SETTING_KEY = { default_site: "default_site", limits: "limits", runtime: "runtime", proxies: "trusted_proxies", tls: "tls_min_version", compression: "compression", admin: "admin", metrics: "metrics" };
 
   // groupValues reads one group out of a set of settings (managed, effective or defaults).
   function groupValues(set, g) {
     var v = (set || {})[SETTING_KEY[g]];
     if (g === "proxies") return { networks: v || [] };
     if (g === "tls") return { min_version: v || "" };
+    if (g === "default_site") return { default_site: v || "" };
     return v || {};
   }
 
@@ -1550,6 +1563,12 @@
       card.appendChild(tl);
     }
 
+    if (def.id === "default_site") {
+      // The choices are the sites there are now, and the one that is set even if it is gone.
+      var f0 = def.fields[0], cur0 = values.default_site, names = (data.sites || []).slice();
+      if (cur0 && cur0 !== "none" && names.indexOf(cur0) < 0) names.push(cur0);
+      f0.options = [["", "The first site (as before)"], ["none", "None: unknown host names get the 404 page"]].concat(names.map(function (n) { return [n, n]; }));
+    }
     var grid = el("div", null, "grid2");
     def.fields.forEach(function (f) {
       var wrap = el("div", null, "field");
@@ -1638,8 +1657,10 @@
     api(method, "/v1/settings/" + def.id, body).then(function (r) {
       // r.restart_required says something is waiting for a restart, maybe from an earlier change: only this group's own
       // need for one is said here.
-      toast(method === "DELETE" ? def.title + " reset to the defaults." : def.title + " saved" + (def.restart ? ". It applies after the restart." : " and applied."));
-      showRestartBanner(r.restart_items);
+      var waits = def.restart && (r.restart_items || []).length > 0;
+      if (waits) toast((method === "DELETE" ? def.title + " reset to the defaults." : def.title + " saved.") + " This change needs a restart of LOTUS to take effect. Use Restart in the sidebar.", "warn", 12000);
+      else toast(method === "DELETE" ? def.title + " reset to the defaults." : def.title + " saved" + (def.restart ? ". It applies after the restart." : " and applied."));
+      refreshBanner();
       return loadSettings();
     }).catch(function (e) {
       if (e.status === 401) { signedOut(); return; }
@@ -1938,6 +1959,8 @@
     api("PUT", "/v1/https", body).then(function (r) {
       if (r.restart_required) showHTTPSAfter("Saved. These settings (how certificates are obtained) need a restart of the service: restart LOTUS (Windows: Start Menu, Restart LOTUS, or Restart-Service LOTUS in an Administrator shell; Linux: systemctl restart lotus). The admin page is unavailable for a moment. The listeners themselves are already applied.");
       else showHTTPSAfter("Saved and loaded.");
+      if (r.restart_required) toast("Saved. This change needs a restart of LOTUS to take effect. Use Restart in the sidebar.", "warn", 12000);
+      refreshBanner();
       return loadServer();
     }).catch(function (e) {
       if (e.status === 401) { signedOut(); return; }
@@ -1954,6 +1977,8 @@
       if (!yes) return;
       api("DELETE", "/v1/https").then(function (r) {
         showHTTPSAfter(r.restart_required ? "Removed. Restart the LOTUS service to finish removing the certificate settings." : "Removed.");
+        if (r.restart_required) toast("Removed. LOTUS needs a restart to finish. Use Restart in the sidebar.", "warn", 12000);
+        refreshBanner();
         return loadServer();
       }).catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
     });

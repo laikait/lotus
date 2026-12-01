@@ -95,3 +95,29 @@ func TestNormalizeHost(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildWithChoosesTheDefault(t *testing.T) {
+	entries := []Entry[string]{
+		{Name: "a.test", Value: "a", Hosts: []string{"a.test"}},
+		{Name: "b.test", Value: "b", Hosts: []string{"b.test"}},
+	}
+	for name, tc := range map[string]struct {
+		def  string
+		want string
+		ok   bool
+	}{
+		"the first site by default": {"", "a", true},
+		"a named site":              {"b.test", "b", true},
+		"no default":                {NoDefault, "", false},
+		"a name this table lacks":   {"c.test", "", false},
+	} {
+		got, matched, ok := BuildWith(entries, tc.def).Lookup("unknown.test")
+		if ok != tc.ok || got != tc.want || matched {
+			t.Errorf("%s: Lookup = %q matched=%v ok=%v, want %q ok=%v", name, got, matched, ok, tc.want, tc.ok)
+		}
+		// A host that is a site's own name never depends on the default.
+		if got, matched, ok := BuildWith(entries, tc.def).Lookup("b.test"); !ok || !matched || got != "b" {
+			t.Errorf("%s: b.test = %q matched=%v ok=%v", name, got, matched, ok)
+		}
+	}
+}

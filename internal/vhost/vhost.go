@@ -4,7 +4,8 @@
 //  1. exact hostname;
 //  2. the longest matching wildcard (*.example.com matches a.example.com and
 //     a.b.example.com, but not example.com);
-//  3. the listener's default site.
+//  3. the listener's default site: the first site, unless the configuration
+//     names another one or says there is none (default_site).
 //
 // A Table is immutable after Build and safe for concurrent use.
 package vhost
@@ -29,18 +30,28 @@ type wildcard[T any] struct {
 
 // Entry names one site and the hostnames that select it.
 type Entry[T any] struct {
+	Name  string // the site's name, for BuildWith's choice of a default
 	Value T
 	Hosts []string // exact names and "*.suffix" wildcards, already lowercase
 }
 
+// NoDefault, given to BuildWith, means that a host that matches no site is answered by nobody.
+const NoDefault = "none"
+
 // Build creates a table. The first entry is the default for requests whose
 // host matches nothing. If two entries claim the same name, the first wins
 // (the compiler rejects such configurations, so this only matters in tests).
-func Build[T any](entries []Entry[T]) *Table[T] {
+func Build[T any](entries []Entry[T]) *Table[T] { return BuildWith(entries, "") }
+
+// BuildWith is Build with the default site chosen: "" is the first entry (as Build does), NoDefault is no default (Lookup
+// then reports ok=false for a host that matches nothing), anything else is the entry with that Name (no default if
+// there is no such entry in this table).
+func BuildWith[T any](entries []Entry[T], defaultSite string) *Table[T] {
 	t := &Table[T]{exact: map[string]T{}}
 	seenWild := map[string]bool{}
 	for i, e := range entries {
-		if i == 0 {
+		switch {
+		case defaultSite == "" && i == 0, defaultSite != "" && defaultSite != NoDefault && e.Name == defaultSite && t.def == nil:
 			v := e.Value
 			t.def = &v
 		}

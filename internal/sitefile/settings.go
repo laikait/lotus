@@ -22,6 +22,7 @@ import (
 
 // The groups of settings. The names are the ones of the API (/v1/settings/{group}).
 const (
+	GroupDefaultSite = "default_site"
 	GroupLimits      = "limits"
 	GroupRuntime     = "runtime"
 	GroupProxies     = "proxies"
@@ -32,7 +33,7 @@ const (
 )
 
 // SettingGroups lists the groups in the order the page shows them.
-var SettingGroups = []string{GroupLimits, GroupRuntime, GroupProxies, GroupTLS, GroupCompression, GroupAdmin, GroupMetrics}
+var SettingGroups = []string{GroupDefaultSite, GroupLimits, GroupRuntime, GroupProxies, GroupTLS, GroupCompression, GroupAdmin, GroupMetrics}
 
 // RestartGroups are the groups whose change a running server can't apply: they take effect when the service restarts.
 // The runtime settings are not here: a reload applies them (GOMAXPROCS and the memory limit), and so it does the
@@ -85,6 +86,7 @@ type MetricsSpec struct {
 
 // SettingsSpec holds the groups. A nil group (or an empty list) is not written by the managed file.
 type SettingsSpec struct {
+	DefaultSite    string           `json:"default_site,omitempty"` // "none", or the name of a site; "": the first site is the default
 	Limits         *LimitsSpec      `json:"limits,omitempty"`
 	Runtime        *RuntimeSpec     `json:"runtime,omitempty"`
 	TrustedProxies []string         `json:"trusted_proxies,omitempty"`
@@ -96,13 +98,15 @@ type SettingsSpec struct {
 
 // IsEmpty reports whether no group is set.
 func (s SettingsSpec) IsEmpty() bool {
-	return s.Limits == nil && s.Runtime == nil && len(s.TrustedProxies) == 0 && s.TLSMinVersion == "" &&
+	return s.DefaultSite == "" && s.Limits == nil && s.Runtime == nil && len(s.TrustedProxies) == 0 && s.TLSMinVersion == "" &&
 		s.Compression == nil && s.Admin == nil && s.Metrics == nil
 }
 
 // Has reports whether the managed file writes the group.
 func (s SettingsSpec) Has(group string) bool {
 	switch group {
+	case GroupDefaultSite:
+		return s.DefaultSite != ""
 	case GroupLimits:
 		return s.Limits != nil
 	case GroupRuntime:
@@ -124,6 +128,8 @@ func (s SettingsSpec) Has(group string) bool {
 // Without removes a group: its settings go back to the defaults.
 func (s SettingsSpec) Without(group string) SettingsSpec {
 	switch group {
+	case GroupDefaultSite:
+		s.DefaultSite = ""
 	case GroupLimits:
 		s.Limits = nil
 	case GroupRuntime:
@@ -260,6 +266,7 @@ func normalizeServerSettings(s SettingsSpec) SettingsSpec {
 			s.Runtime = &c
 		}
 	}
+	s.DefaultSite = strings.ToLower(strings.TrimSpace(s.DefaultSite))
 	s.TrustedProxies = normalizeNetworks(s.TrustedProxies)
 	s.TLSMinVersion = strings.TrimSpace(s.TLSMinVersion)
 	if c := s.Compression; c != nil {
@@ -392,6 +399,9 @@ func validateServerSettings(s SettingsSpec) error {
 			return err
 		}
 	}
+	if d := s.DefaultSite; d != "" && d != "none" && (len(d) > 253 || !nameRe.MatchString(d)) {
+		return fmt.Errorf("default site %q: use the name of a site, or none", d)
+	}
 	if err := checkNetworks("trusted proxies", s.TrustedProxies, 100); err != nil {
 		return err
 	}
@@ -504,6 +514,11 @@ func renderSettings(b *strings.Builder, s SettingsSpec) {
 		}
 		b.WriteString("}\n")
 	}
+	if s.DefaultSite == "none" {
+		b.WriteString("\ndefault_site none\n")
+	} else if s.DefaultSite != "" {
+		fmt.Fprintf(b, "\ndefault_site %q\n", s.DefaultSite)
+	}
 	if len(s.TrustedProxies) > 0 {
 		fmt.Fprintf(b, "\ntrusted_proxies %s\n", quoteNetworks(s.TrustedProxies))
 	}
@@ -563,13 +578,15 @@ type SettingsView struct {
 	// configuration file writes it: shown, changed there) or "default" (nobody writes it: the defaults apply).
 	Source    map[string]string
 	Effective SettingsSpec
+	// Sites are the names of the sites of the configuration files, for the choice of the default site.
+	Sites []string
 	// Valid is false when the configuration files do not load, so nothing else here is known.
 	Valid bool
 }
 
 // settingDirectives maps a server-level directive to its group.
 var settingDirectives = map[string]string{
-	"limits": GroupLimits, "runtime": GroupRuntime, "trusted_proxies": GroupProxies, "tls": GroupTLS,
+	"default_site": GroupDefaultSite, "limits": GroupLimits, "runtime": GroupRuntime, "trusted_proxies": GroupProxies, "tls": GroupTLS,
 	"compression": GroupCompression, "admin": GroupAdmin, "metrics": GroupMetrics,
 }
 
@@ -607,6 +624,9 @@ func (s *Store) SettingsView() SettingsView {
 		}
 	}
 	v.Effective = effectiveSettings(res.Config)
+	for _, st := range res.Config.Sites {
+		v.Sites = append(v.Sites, st.Name)
+	}
 	return v
 }
 
@@ -628,6 +648,7 @@ func effectiveSettings(c *model.Config) SettingsSpec {
 		WriteTimeout: FormatDuration(time.Duration(c.Limits.WriteTimeout)), IdleTimeout: FormatDuration(time.Duration(c.Limits.IdleTimeout)),
 	}
 	s.Runtime = &RuntimeSpec{MaxProcs: c.Runtime.MaxProcs, MemoryLimit: FormatSize(c.Runtime.MemoryLimit)}
+	s.DefaultSite = c.DefaultSite
 	s.TrustedProxies = prefixStrings(c.TrustedProxies)
 	s.TLSMinVersion = c.TLS.MinVersion
 	if c.Compression != nil {

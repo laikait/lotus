@@ -47,7 +47,7 @@ func TestSettingsAreReadAndChangedGroupByGroup(t *testing.T) {
 	e, _, cookie, csrf := siteEnv(t)
 
 	a, raw := getSettings(t, e, cookie)
-	if !a.Valid || !a.Editable || len(a.Groups) != 7 {
+	if !a.Valid || !a.Editable || len(a.Groups) != 8 {
 		t.Fatalf("settings: %s", raw)
 	}
 	for _, g := range a.Groups {

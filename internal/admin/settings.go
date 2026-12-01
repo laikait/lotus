@@ -56,7 +56,7 @@ func (s *Server) settingsGet(w http.ResponseWriter, r *http.Request, _ *session)
 	effective, _ := withoutToken(view.Effective)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"valid": view.Valid, "editable": editable, "groups": sitefile.SettingGroups, "restart_groups": restartGroupList(),
-		"sources": view.Source, "managed": managed, "effective": effective, "defaults": defaults, "token_set": tokenSet,
+		"sources": view.Source, "sites": view.Sites, "managed": managed, "effective": effective, "defaults": defaults, "token_set": tokenSet,
 	})
 }
 
@@ -67,6 +67,11 @@ type proxiesBody struct {
 
 type tlsBody struct {
 	MinVersion string `json:"min_version"`
+}
+
+// defaultSiteBody: "none", the name of a site, or empty for "the first site".
+type defaultSiteBody struct {
+	DefaultSite string `json:"default_site"`
 }
 
 // metricsBody is the metrics group with the way to remove its token: a body that sends no token keeps the one that is
@@ -91,6 +96,12 @@ func (s *Server) settingSave(w http.ResponseWriter, r *http.Request, sess *sessi
 		return
 	}
 	switch group {
+	case sitefile.GroupDefaultSite:
+		var b defaultSiteBody
+		if !decodeBody(w, r, &b) {
+			return
+		}
+		sp.DefaultSite = b.DefaultSite
 	case sitefile.GroupLimits:
 		var b sitefile.LimitsSpec
 		if !decodeBody(w, r, &b) {

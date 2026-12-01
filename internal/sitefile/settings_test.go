@@ -11,6 +11,7 @@ import (
 
 func allSettings() SettingsSpec {
 	return SettingsSpec{
+		DefaultSite: "none",
 		Limits: &LimitsSpec{
 			MaxConnections: 5000, MaxConnectionsPerIP: 50, MaxRequestBody: "20mib", MaxHeaderBytes: "32kib",
 			HeaderTimeout: "10s", ReadTimeout: "2m", WriteTimeout: "90s", IdleTimeout: "5m",
@@ -59,7 +60,7 @@ func TestSettingsRoundTripAndAreInEffect(t *testing.T) {
 	if err != nil || !editable {
 		t.Fatalf("read back: editable=%v %v", editable, err)
 	}
-	if got.Limits == nil || *got.Limits != *allSettings().Limits || got.TLSMinVersion != "1.3" || got.Metrics == nil || got.Metrics.BearerToken != "s3cret-token-1" ||
+	if got.Limits == nil || *got.Limits != *allSettings().Limits || got.TLSMinVersion != "1.3" || got.DefaultSite != "none" || got.Metrics == nil || got.Metrics.BearerToken != "s3cret-token-1" ||
 		strings.Join(got.TrustedProxies, ",") != "10.0.0.0/8,192.168.1.5/32" || got.Admin == nil || got.Admin.SessionTTL != "4h" {
 		t.Errorf("read back: %+v", got.SettingsSpec)
 	}
@@ -75,7 +76,7 @@ func TestSettingsRoundTripAndAreInEffect(t *testing.T) {
 	}
 	e := v.Effective
 	if e.Limits.MaxConnections != 5000 || e.Limits.ReadTimeout != "2m" || e.Limits.MaxHeaderBytes != "32kib" || e.Runtime.MemoryLimit != "512mib" ||
-		e.TLSMinVersion != "1.3" || e.Compression == nil || e.Compression.Level != "fast" || e.Admin.SessionTTL != "4h" || e.Metrics.Path != "/metrics" {
+		e.TLSMinVersion != "1.3" || e.DefaultSite != "none" || e.Compression == nil || e.Compression.Level != "fast" || e.Admin.SessionTTL != "4h" || e.Metrics.Path != "/metrics" {
 		t.Errorf("effective: %+v %+v %+v", e.Limits, e.Runtime, e.Compression)
 	}
 	if e.Metrics.BearerToken != "" {

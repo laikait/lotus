@@ -115,7 +115,7 @@ Commands:
   admin passwd [--role admin|viewer] <name>
                               Add a web admin account or change its password; also: admin users, admin enable [--address HOST:PORT]
   site add [--root DIR] [--aliases A,B] [--security-headers basic] <name>
-                              Add a site (a file in the sites.d folder); also: site list, site remove <name>
+                              Add a site (a file in the sites.d folder); also: site list, site remove <name>, site default auto|none|NAME
   listener add [--https] [--http3] [--if-busy ADDRESS] <name> <address>
                               Add a listener (where the server accepts connections); also: listener list, listener remove <name>
   cache status [--zone NAME] [--json]

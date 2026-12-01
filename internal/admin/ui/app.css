@@ -174,3 +174,17 @@ dialog.confirm p { margin: 0 0 16px; }
 .overlay[hidden] { display: none; }
 .overlay .card { max-width: 440px; width: 100%; text-align: center; }
 .overlay progress { width: 100%; }
+
+/* Number boxes have no up/down arrows: the value is typed. */
+input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+input[type=number]::-webkit-outer-spin-button,
+input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* The restart alert in the sidebar: always visible, on every page. */
+.side-restart { margin: 8px 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--warn); background: rgba(245, 158, 11, .14); color: var(--ink); font-size: .88rem; display: flex; flex-direction: column; gap: 6px; }
+.side-restart[hidden] { display: none; }
+.side-restart strong { color: var(--warn); }
+.side-restart .btn { align-self: flex-start; padding: 4px 12px; }
+.menu-btn.alert { position: relative; }
+.menu-btn.alert::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); border: 2px solid var(--card); }
+.toast.warn { border-color: var(--warn); color: var(--warn); }

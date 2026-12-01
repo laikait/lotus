@@ -42,6 +42,12 @@
       <a href="#users" data-view="users" data-admin><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.500-7 8-7s8 3 8 7"/></svg><span>Users</span></a>
     </div>
   </nav>
+  <div id="side-restart" class="side-restart" role="status" hidden>
+    <strong>Restart needed</strong>
+    <span id="side-restart-items" class="muted"></span>
+    <button id="side-restart-btn" class="btn btn-danger" type="button" hidden>Restart now</button>
+    <span id="side-restart-hand" class="muted" hidden>Restart LOTUS by hand.</span>
+  </div>
   <div class="profile">
     <span id="avatar" class="avatar" aria-hidden="true"></span>
     <div class="profile-text"><span id="who" class="who"></span><span id="role" class="role"></span></div>

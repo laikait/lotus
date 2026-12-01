@@ -12,7 +12,7 @@ import (
 
 func cmdSite(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lotus site <add|list|remove> [options]")
+		fmt.Fprintln(stderr, "usage: lotus site <add|list|remove|default> [options]")
 		return exitUsage
 	}
 	switch args[0] {
@@ -22,8 +22,10 @@ func cmdSite(args []string, stdout, stderr io.Writer) int {
 		return cmdSiteList(args[1:], stdout, stderr)
 	case "remove", "rm":
 		return cmdSiteRemove(args[1:], stdout, stderr)
+	case "default":
+		return cmdSiteDefault(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "lotus site: unknown subcommand %q\n\nsubcommands: add, list, remove\n", args[0])
+		fmt.Fprintf(stderr, "lotus site: unknown subcommand %q\n\nsubcommands: add, list, remove, default\n", args[0])
 		return exitUsage
 	}
 }

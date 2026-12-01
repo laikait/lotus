@@ -141,6 +141,7 @@ func (e *explainer) chooseSite(rep *Report) bool {
 	}
 	var chosen *candidate
 	var fallback *candidate
+	unmatched := ""
 	for _, l := range e.cfg.Listeners {
 		if e.req.Listener != "" && l.Name != e.req.Listener {
 			continue
@@ -149,11 +150,14 @@ func (e *explainer) chooseSite(rep *Report) bool {
 		for i := range e.cfg.Sites {
 			s := &e.cfg.Sites[i]
 			if containsString(s.Listeners, l.Name) {
-				entries = append(entries, vhost.Entry[*model.Site]{Value: s, Hosts: append([]string{s.Name}, s.Aliases...)})
+				entries = append(entries, vhost.Entry[*model.Site]{Name: s.Name, Value: s, Hosts: append([]string{s.Name}, s.Aliases...)})
 			}
 		}
-		site, matched, ok := vhost.Build(entries).Lookup(host)
+		site, matched, ok := vhost.BuildWith(entries, e.cfg.DefaultSite).Lookup(host)
 		if !ok {
+			if len(entries) > 0 {
+				unmatched = l.Name // it has sites, but none for this host and no default
+			}
 			continue
 		}
 		c := &candidate{l.Name, site, matched}
@@ -169,6 +173,11 @@ func (e *explainer) chooseSite(rep *Report) bool {
 		chosen = fallback
 	}
 	if chosen == nil {
+		if unmatched != "" {
+			e.step("host", "Host %q matches no site on listener %q and there is no default site (default_site)", host, unmatched)
+			rep.Outcome = Outcome{Kind: KindStatus, Status: http.StatusNotFound, Note: "no site matches this host and there is no default site"}
+			return false
+		}
 		if e.req.Listener != "" {
 			e.step("host", "no site is attached to listener %q", e.req.Listener)
 		} else {

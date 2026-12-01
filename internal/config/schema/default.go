@@ -205,6 +205,13 @@ func buildDefault() *Registry {
 			Description: "A response cache: a memory budget that routes use by naming it with cache. Zones keep their entries across reloads.",
 			Security:    "A cache holds copies of responses in memory. What is stored for one visitor can be sent to another, so only routes whose responses are the same for everybody should use one.",
 		},
+		func() *Directive {
+			d := scalar("default_site", "site", OneOf(Enum("none"), String()), "the first site",
+				"The site that answers requests whose host name matches no site: the name of a site, or none for no default site (such requests then get the 404 page). Without this directive the first site is the default.",
+				"The default site answers for every host name that is pointed at this server and has no site of its own, so its content can show up under names it does not own. none shows nobody's content for such names.")
+			d.TenantForbidden = true
+			return d
+		}(),
 		&Directive{
 			Name: "site", Card: Keyed, Args: []Arg{{Name: "name", Type: Hostname()}},
 			Block: BlockRequired, Opens: CtxSite, TenantForbidden: true,

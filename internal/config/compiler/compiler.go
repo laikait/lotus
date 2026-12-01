@@ -61,6 +61,8 @@ type compiler struct {
 	listeners []claim
 	hosts     []claim
 	sitePos   []diag.Pos // position of each site's name
+
+	defaultSitePos diag.Pos // where default_site was written
 }
 
 // ---- tree helpers ----
@@ -227,6 +229,9 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 			cfg.Listeners = append(cfg.Listeners, c.listener(d))
 		case "trusted_proxies":
 			cfg.TrustedProxies = prefixes(arg(d, 0))
+		case "default_site":
+			cfg.DefaultSite = strings.ToLower(str(arg(d, 0)))
+			c.defaultSitePos = d.Pos
 		case "limits":
 			cfg.Limits = applyLimits(cfg.Limits, d)
 		case "tls":
@@ -1079,6 +1084,20 @@ func (c *compiler) crossChecks(cfg *model.Config) {
 			continue
 		}
 		seenHost[cl.key] = cl
+	}
+
+	if n := cfg.DefaultSite; n != "" && n != "none" {
+		found := false
+		for _, s := range cfg.Sites {
+			if s.Name == n {
+				found = true
+			}
+		}
+		if !found {
+			c.diags.ErrorHint(c.defaultSitePos, diag.CodeInvalidValue,
+				fmt.Sprintf("default_site names the site %q, which is not defined", n),
+				"use the name of a site, or none for no default site")
+		}
 	}
 
 	for i, s := range cfg.Sites {

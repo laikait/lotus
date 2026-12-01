@@ -236,11 +236,12 @@ func (s *Server) buildGeneration(cfg *model.Config) (*generation, error) {
 				continue
 			}
 			entries = append(entries, vhost.Entry[*siteRuntime]{
+				Name:  site.Name,
 				Value: sites[site.Name],
 				Hosts: append([]string{site.Name}, site.Aliases...),
 			})
 		}
-		g.tables[l.Name] = vhost.Build(entries)
+		g.tables[l.Name] = vhost.BuildWith(entries, cfg.DefaultSite)
 	}
 	g.sites = sites
 	return g, nil

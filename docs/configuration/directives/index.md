@@ -67,6 +67,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`connect_timeout`](connect_timeout.md) | Time allowed to connect to a backend (and finish its TLS handshake). | `upstream` |
 | [`control`](control.md) | Settings for the local control channel used by the lotus command. | `server` |
 | [`cookie`](cookie.md) | Tests a cookie. | `match` |
+| [`default_site`](default_site.md) | The site that answers requests whose host name matches no site: the name of a site, or none for no default site (such requests then get the 404 page). | `server` |
 | [`dns`](dns.md) | How LOTUS publishes the DNS record for a dns-01 validation. | `acme` |
 | [`dotfiles`](dotfiles.md) | Whether files and directories whose names start with a dot (such as .git or .env) can be served. | `site` |
 | [`eab_hmac_key`](eab_hmac_key.md) | External account binding HMAC key, for CAs that require it. | `acme` |

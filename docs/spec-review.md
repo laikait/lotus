@@ -79,3 +79,6 @@ An RPC round-trip on every request adds latency and becomes a point of failure. 
 
 ---
 
+## Default site (2026-12-01)
+
+Spec 4.2 says the lookup ends with "the listener's default site" (the first site). LOTUS now has `default_site`: absent keeps that rule, `none` removes the default, a name chooses it. See docs/architecture/admin.md.
