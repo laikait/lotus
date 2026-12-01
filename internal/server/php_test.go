@@ -626,6 +626,31 @@ func TestPHPResponsesAreNotReplacedByErrorPages(t *testing.T) {
 	}
 }
 
+func TestAPHPErrorWithNoOutputGetsTheErrorPage(t *testing.T) {
+	p := startPHP(t, func(r *fcgitest.Req) {
+		switch r.Params["QUERY_STRING"] {
+		case "empty": // a fatal error with display_errors off: a status and nothing else
+			r.Respond("Status: 500 Internal Server Error", "")
+		case "short": // a script that wrote its own (short) error text keeps it
+			r.Respond("Status: 500 Internal Server Error", "oops")
+		default:
+			echo(r)
+		}
+	}, phpRoutes(), nil)
+	html := map[string]string{"Accept": "text/html"}
+
+	resp, body := do(t, "GET", p.base+"/app.php?empty", html, "")
+	if resp.StatusCode != 500 || !strings.Contains(body, ">500</h1>") || !strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
+		t.Errorf("empty 500 for a browser: %d %s %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	if resp, body = do(t, "GET", p.base+"/app.php?empty", nil, ""); resp.StatusCode != 500 || strings.Contains(body, "<html") {
+		t.Errorf("empty 500 for a client that wants plain text: %d %q", resp.StatusCode, body)
+	}
+	if resp, body = do(t, "GET", p.base+"/app.php?short", html, ""); resp.StatusCode != 500 || body != "oops" {
+		t.Errorf("a 500 with a body: %d %q", resp.StatusCode, body)
+	}
+}
+
 func TestPHPStreamsItsOutput(t *testing.T) {
 	proceed := make(chan struct{})
 	t.Cleanup(func() {

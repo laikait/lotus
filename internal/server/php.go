@@ -214,6 +214,19 @@ func (rt *siteRuntime) relayPHP(final, out http.ResponseWriter, r *http.Request,
 		return
 	}
 
+	// A script that fails without writing anything (a fatal error with display_errors off ends this way) leaves the
+	// visitor with the browser's own "page isn't working" screen. Say it with the server's error page instead (or the
+	// site's own error_pages); a script that sent a body of its own, even a short one, keeps it.
+	if resp.Status >= 400 && n == 0 && rerr == io.EOF {
+		attrs := []any{"backend", backend, "script", script, "status", resp.Status}
+		if msg := resp.Stderr(); msg != "" {
+			attrs = append(attrs, "stderr", msg)
+		}
+		rt.log.Warn("php: the script ended with an error status and sent no output", attrs...)
+		rt.status(out, r, resp.Status, "")
+		return
+	}
+
 	markScript(final)
 	copyPHPHeaders(final.Header(), resp.Header)
 	final.WriteHeader(resp.Status)
