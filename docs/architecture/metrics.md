@@ -68,6 +68,8 @@ address) is ever a label, so a client can't make the number of series grow.
 | `lotus_connections_rejected_total` | counter | `limit` | connections closed at once: `max_connections` or `max_connections_per_ip` |
 | `lotus_proxy_protocol_pending` | gauge | | connections to a `proxy_protocol` listener whose header is being read |
 | `lotus_proxy_protocol_rejected_total` | counter | `reason` | connections to a `proxy_protocol` listener closed before their header was accepted: `untrusted_peer`, `invalid_header`, `timeout`, `pending_limit` |
+| `lotus_audit_records_total` | counter | | records written to the security audit log ([audit.md](audit.md)) |
+| `lotus_audit_dropped_total` | counter | `reason` | security audit records not written: `rate` (a flood over the rate limit), `queue` (the writer was behind), `file_full` (32 MiB reached: rotate the file), `write_error`, `off` (the log was turned off before a queued record was written) |
 | `lotus_upstream_backend_healthy` | gauge | `upstream`, `backend` | 1 if the backend takes requests |
 | `lotus_upstream_backend_active_requests` | gauge | `upstream`, `backend` | requests in progress |
 | `lotus_upstream_backend_requests_total`, `_failures_total` | counter | `upstream`, `backend` | requests sent (retries included) and those that failed |

@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/cache"
 	"github.com/laikait/lotus/internal/clientip"
 	"github.com/laikait/lotus/internal/compress"
@@ -55,6 +56,8 @@ type Server struct {
 	limiter *connLimiter
 	// proxy counts the connections of listeners with proxy_protocol on.
 	proxy *proxyStats
+	// audit is the security audit log (off unless the configuration names a file); it outlives the generations.
+	audit *audit.Log
 	// defaultAccess is shared by all generations so lines from the old and the
 	// new one never interleave.
 	defaultAccess *logging.Access
@@ -69,6 +72,12 @@ type Server struct {
 	compLimiter *compress.Limiter
 
 	reloadMu sync.Mutex // one reload at a time
+
+	// siteLogs lists, by generation, the site log files of every published generation not yet closed (an older one
+	// keeps its logs while it finishes its requests), so no audit file is shared with one of them.
+	siteLogsMu sync.Mutex
+	siteLogs   map[*generation][]os.FileInfo
+	outputIDs  []os.FileInfo // LOTUS's own output, when it is a file (the Windows service's logs\lotus.log)
 
 	// pools are the php-cgi process pools in use, shared by the generations
 	// that ask for the same settings, so a reload that doesn't change them
@@ -155,12 +164,24 @@ func New(cfg *model.Config, opts Options) (*Server, error) {
 		opts:          opts,
 		limiter:       newConnLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxConnectionsPerIP),
 		proxy:         newProxyStats(),
+		audit:         audit.New(),
+		siteLogs:      map[*generation][]os.FileInfo{},
 		defaultAccess: logging.NewAccess(opts.Stdout),
 		inherit:       opts.Inherited,
 		// Room for a failure of every listener, also of the ones a reload adds later.
 		errc: make(chan error, len(cfg.Listeners)+64),
 	}
 	s.tracker = newConnTracker(s.log)
+	s.proxy.audit = s.audit
+	// The identity of LOTUS's own output files, taken once: a reload compares the audit file with them without
+	// reading them again.
+	for _, w := range []io.Writer{opts.Stdout, opts.Stderr} {
+		if f, ok := w.(*os.File); ok {
+			if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
+				s.outputIDs = append(s.outputIDs, fi)
+			}
+		}
+	}
 	s.compLimiter = compress.NewLimiter(0)
 	s.stats.started = time.Now()
 	s.stats.sites = map[string]*siteStats{}
@@ -202,6 +223,19 @@ func (s *Server) acquire() *generation {
 // configurations that were actually used, so a failed build doesn't consume one.
 func (s *Server) publish(g *generation) {
 	g.number = s.genSeq.Add(1)
+	// The audit log follows the configuration: on, off, another file, or the same file reopened (rotation).
+	g.auditOwned = false
+	s.audit.SetFileInfo(g.auditFile, g.auditID)
+	if len(g.siteLogs) > 0 {
+		s.siteLogsMu.Lock()
+		s.siteLogs[g] = g.siteLogs
+		s.siteLogsMu.Unlock()
+		g.forget = func() {
+			s.siteLogsMu.Lock()
+			delete(s.siteLogs, g)
+			s.siteLogsMu.Unlock()
+		}
+	}
 	s.gen.Store(g)
 	s.syncCaches(g.cfg)
 }
@@ -214,6 +248,19 @@ func (s *Server) buildGeneration(cfg *model.Config) (*generation, error) {
 		clients:  clientip.New(cfg.TrustedProxies),
 		fallback: s.defaultAccess,
 		php:      make(map[string]phpBackend, len(cfg.PHPBackends)),
+	}
+	if cfg.AuditLog != "" {
+		f, err := audit.Open(cfg.AuditLog)
+		if err != nil {
+			return nil, err
+		}
+		id, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, fmt.Errorf("audit_log %s: %w", cfg.AuditLog, err)
+		}
+		g.auditFile, g.auditID, g.auditOwned = f, id, true
+		g.logFiles++
 	}
 	for _, b := range cfg.PHPBackends {
 		if b.Managed() {
@@ -274,7 +321,47 @@ func (s *Server) buildGeneration(cfg *model.Config) (*generation, error) {
 		g.tables[l.Name] = vhost.BuildWith(entries, cfg.DefaultSite)
 	}
 	g.sites = sites
+	if err := s.checkAuditFileShared(g); err != nil {
+		g.closeNow()
+		return nil, err
+	}
 	return g, nil
+}
+
+// checkAuditFileShared refuses a generation whose audit file is also written by an ordinary log, or whose site log
+// is the audit file, also across generations: an older one still finishing its requests keeps its site logs, and
+// the audit file of a log just turned off stays open for a minute. Such lines would go into the audit log
+// unlimited and uncounted.
+//
+// Only the files this generation opened are read (Stat); the others are compared by the identity taken when they
+// were opened, so a file system that hangs under an old file does not hold up a reload away from it.
+func (s *Server) checkAuditFileShared(g *generation) error {
+	if g.auditFile != nil {
+		for _, fi := range s.outputIDs {
+			if os.SameFile(fi, g.auditID) {
+				return fmt.Errorf("audit_log %s is the file LOTUS's own output goes to; give the audit log a file of its own", g.cfg.AuditLog)
+			}
+		}
+		s.siteLogsMu.Lock()
+		var live []os.FileInfo
+		for _, ids := range s.siteLogs {
+			live = append(live, ids...)
+		}
+		s.siteLogsMu.Unlock()
+		for _, fi := range live {
+			if os.SameFile(fi, g.auditID) {
+				return fmt.Errorf("audit_log %s is still open as a site log of the running configuration; give the audit log a file of its own, or try again once that site log is closed", g.cfg.AuditLog)
+			}
+		}
+	}
+	for _, fi := range g.siteLogs {
+		for _, a := range s.audit.Files() {
+			if os.SameFile(fi, a) {
+				return fmt.Errorf("a site log is the audit file still in use (%s); give it a file of its own", fi.Name())
+			}
+		}
+	}
+	return nil
 }
 
 func contains(list []string, s string) bool {
@@ -288,6 +375,7 @@ func contains(list []string, s string) bool {
 
 func (s *Server) newSite(g *generation, site *model.Site) (*siteRuntime, error) {
 	rt := &siteRuntime{
+		audit:   s.audit,
 		site:    site,
 		headers: site.SecurityHeaders,
 		maxBody: site.Limits.MaxRequestBody,
@@ -382,6 +470,7 @@ func (s *Server) newSite(g *generation, site *model.Site) (*siteRuntime, error) 
 	}
 	if site.HTAccess != nil {
 		rt.ht = newHTRuntime(site.HTAccess, siteLog)
+		rt.ht.audit, rt.ht.site = s.audit, site.Name
 	}
 
 	if site.TLS == model.TLSManual {
@@ -413,6 +502,20 @@ func (s *Server) logWriter(g *generation, t model.LogTarget, def io.Writer) (io.
 		f, err := logging.OpenFile(t.Path)
 		if err != nil {
 			return nil, err
+		}
+		if of, ok := f.(*os.File); ok {
+			fi, err := of.Stat()
+			if err != nil {
+				f.Close()
+				return nil, err // without its identity it could not be kept apart from the audit file
+			}
+			if g.auditID != nil && os.SameFile(fi, g.auditID) {
+				// Its lines would go into the audit log unlimited and uncounted (the compiler refuses the same path;
+				// this catches a link or another spelling of it).
+				f.Close()
+				return nil, fmt.Errorf("log file %s is the audit_log file; give the audit log a file of its own", t.Path)
+			}
+			g.siteLogs = append(g.siteLogs, fi) // its identity, compared later without any I/O
 		}
 		g.closers = append(g.closers, f)
 		g.logFiles++
@@ -520,6 +623,7 @@ func (s *Server) releaseBound() {
 		s.metrics = nil
 	}
 	s.gen.Load().closeNow()
+	s.audit.Close(time.Second)
 }
 
 func (s *Server) serve(bl *boundListener) {
@@ -631,6 +735,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	close(errs)
 	s.reloadMu.Lock() // a reload in progress finishes first
 	s.gen.Load().closeNow()
+	// The audit log takes the operator records that still come (the stop itself, a request finishing) for a moment,
+	// then closes; the owner of the process closes it at once with Audit().Close when it is done.
+	s.audit.SetFile(nil)
 	s.closeACME()
 	s.reloadMu.Unlock()
 	return errors.Join(drain(errs)...)
@@ -643,3 +750,6 @@ func drain(c <-chan error) []error {
 	}
 	return out
 }
+
+// Audit is the security audit log. It records nothing while the configuration names no audit_log.
+func (s *Server) Audit() *audit.Log { return s.audit }

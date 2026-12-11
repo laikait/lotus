@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/fspath"
 	"github.com/laikait/lotus/internal/htaccess"
@@ -41,6 +42,9 @@ type htRuntime struct {
 	logged map[string]bool   // problems already reported, so a busy site doesn't flood its log
 
 	lock *ratelimit.Lockout // wrong Basic attempts per client address
+
+	audit *audit.Log // the security audit log (nil in tests)
+	site  string     // the site, for the audit log
 
 	pwMu   sync.Mutex
 	pwFile map[string]*htPasswd // password files by path
@@ -254,7 +258,7 @@ func (rt *siteRuntime) applyHTAccess(r *http.Request, root string, cur target, c
 		if locked {
 			return ""
 		}
-		return rt.ht.basicUser(root, r.Header.Get("Authorization"), file, dirURL, key)
+		return rt.ht.basicUser(root, r.Header.Get("Authorization"), file, dirURL, key, client)
 	}
 	dec := htaccess.Evaluate(layers, req, noRewrite)
 	if locked && dec.Status == http.StatusUnauthorized {
@@ -549,14 +553,14 @@ func (h *htRuntime) users(root, dirURL, file string) map[string]string {
 
 // basicUser checks the Basic credentials of a request against AuthUserFile and
 // returns the user's name, or "" when there are none or they are wrong.
-func (h *htRuntime) basicUser(root, authorization, file, dirURL, client string) string {
+func (h *htRuntime) basicUser(root, authorization, file, dirURL, client string, addr netip.Addr) string {
 	user, pass, ok := htaccess.ParseBasic(authorization)
 	if !ok {
 		return ""
 	}
 	hash, found := h.users(root, dirURL, file)[user]
 	if !found {
-		h.lock.Fail(client, time.Now())
+		h.failed(client, addr)
 		return ""
 	}
 	// bcrypt is meant to be slow; a flood of requests with bad passwords must
@@ -567,6 +571,17 @@ func (h *htRuntime) basicUser(root, authorization, file, dirURL, client string) 
 		h.lock.Reset(client)
 		return user
 	}
-	h.lock.Fail(client, time.Now())
+	h.failed(client, addr)
 	return ""
+}
+
+// failed counts a wrong Basic name or password and records it in the audit log: the failure, or the lock-out it
+// caused. The name that was tried is not recorded (it may be a password typed in the wrong box).
+func (h *htRuntime) failed(key string, addr netip.Addr) {
+	event := "http.basic_auth_failed"
+	if h.lock.Fail(key, time.Now()) {
+		event = "http.basic_auth_lockout"
+	}
+	h.audit.Record(audit.Record{Event: event, Channel: audit.ChannelHTTP, SourceIP: audit.IP(addr), Site: h.site,
+		Outcome: audit.Denied, Status: http.StatusUnauthorized})
 }

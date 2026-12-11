@@ -94,7 +94,7 @@ Error `message` text is meant for people and may change. Scripts should rely on 
 
 - The channel never accepts file contents for configuration. `lotus.reload` only takes a **path**, and the server re-checks it under its own permissions using the include rules (grammar §6.5).
 - No method runs commands, reads arbitrary files or returns secrets.
-- Every `operator` call is written to the audit log with peer uid/SID, pid, method and outcome.
+- Every `operator` call is written to the server log with peer uid, pid, method and outcome, and to the security audit log when `audit_log` is set ([audit.md](audit.md)).
 - Request parameters are validated against JSON schemas in `internal/control/schema/`.
 
 ## 7. Signals (Unix compatibility)

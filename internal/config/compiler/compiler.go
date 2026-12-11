@@ -64,6 +64,7 @@ type compiler struct {
 	sitePos   []diag.Pos // position of each site's name
 
 	defaultSitePos diag.Pos // where default_site was written
+	auditLogPos    diag.Pos // where audit_log was written
 }
 
 // ---- tree helpers ----
@@ -230,6 +231,9 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 			cfg.Listeners = append(cfg.Listeners, c.listener(d))
 		case "trusted_proxies":
 			cfg.TrustedProxies = prefixes(arg(d, 0))
+		case "audit_log":
+			cfg.AuditLog = c.path(str(arg(d, 0)))
+			c.auditLogPos = d.Pos
 		case "default_site":
 			cfg.DefaultSite = strings.ToLower(str(arg(d, 0)))
 			c.defaultSitePos = d.Pos
@@ -1116,6 +1120,20 @@ func (c *compiler) crossChecks(cfg *model.Config) {
 		}
 	}
 
+	if a := cfg.AuditLog; a != "" {
+		// A site log in the audit file would write lines the audit log neither limits nor counts (see the server's
+		// check, which also catches a link or another spelling of the path).
+		for _, s := range cfg.Sites {
+			for _, t := range []model.LogTarget{s.Logs.Access, s.Logs.Error} {
+				if t.Path != "" && samePath(t.Path, a) {
+					c.diags.ErrorHint(c.auditLogPos, diag.CodeInvalidValue,
+						fmt.Sprintf("audit_log %q is also a log file of site %q", a, s.Name),
+						"give the audit log a file of its own")
+				}
+			}
+		}
+	}
+
 	for i, s := range cfg.Sites {
 		pos := c.sitePos[i]
 		if len(s.Listeners) == 0 {
@@ -1181,4 +1199,13 @@ func (c *compiler) path(p string) string {
 		return filepath.Clean(p)
 	}
 	return filepath.Join(c.base, p)
+}
+
+// samePath reports whether two paths name the same file as written (case-insensitively on Windows, where names are).
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

@@ -8,10 +8,14 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/laikait/lotus/internal/audit"
 )
 
 // fakeBackend records what the server asks of it.
@@ -626,5 +630,39 @@ func TestServeAfterCloseServesNothing(t *testing.T) {
 	if c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second); err == nil {
 		c.Close()
 		t.Error("the listener is still open")
+	}
+}
+
+func TestOperatorCallsGoToTheAuditLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	f, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := audit.New()
+	l.SetFile(f)
+	defer l.Close(time.Second)
+	c, _, _ := newPipe(t, Options{Audit: l})
+	hello(c)
+	c.call(`{"jsonrpc":"2.0","id":2,"method":"lotus.status"}`)
+	c.call(`{"jsonrpc":"2.0","id":3,"method":"lotus.reload"}`)
+	c.call(`{"jsonrpc":"2.0","id":4,"method":"lotus.cache.purge","params":{}}`)
+	l.Flush(2 * time.Second)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("%d records:\n%s", len(lines), raw)
+	}
+	var reload, purge audit.Record
+	_ = json.Unmarshal([]byte(lines[0]), &reload)
+	_ = json.Unmarshal([]byte(lines[1]), &purge)
+	if reload.Event != "config.reload" || reload.Channel != audit.ChannelControl || reload.Outcome != audit.Success {
+		t.Errorf("%+v", reload)
+	}
+	if purge.Event != "cache.purge" || purge.Outcome != audit.Refused || purge.Reason != "code_-32602" {
+		t.Errorf("a purge that says what to remove is refused: %+v", purge)
 	}
 }

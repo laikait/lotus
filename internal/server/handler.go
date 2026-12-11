@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/cache"
 	"github.com/laikait/lotus/internal/compress"
 	"github.com/laikait/lotus/internal/config/model"
@@ -48,6 +49,7 @@ type siteRuntime struct {
 	resolvers     map[string]*fspath.Resolver // by document root
 	extraHandlers sync.Map                    // static handlers with an index list a .htaccess chose
 	protected     map[string]bool             // names of the site's security_headers
+	audit         *audit.Log                  // the security audit log (nil in tests)
 }
 
 // listenerHandler routes the requests of one listener to its sites.
@@ -83,6 +85,12 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A reload changed this listener's PROXY protocol settings since the connection arrived: its load balancer
 		// is no longer allowed, or a direct connection reached a listener that now expects PROXY headers. Checked
 		// against the generation this request uses, so no later reload can bring the old trust back.
+		peer, ok := r.Context().Value(proxyPeerKey{}).(netip.AddrPort)
+		if !ok {
+			peer, _ = netip.ParseAddrPort(r.RemoteAddr)
+		}
+		h.srv.audit.Record(audit.Record{Event: "http.proxy_protocol_denied", Channel: audit.ChannelHTTP,
+			SourceIP: audit.IP(peer.Addr()), Listener: h.listener, Outcome: audit.Denied, Reason: "policy_changed"})
 		panic(http.ErrAbortHandler)
 	}
 	// A certificate authority validating a name by HTTP-01. It is answered

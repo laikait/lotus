@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/control"
 	"github.com/laikait/lotus/internal/sitefile"
 )
@@ -49,6 +50,7 @@ type Options struct {
 	Allow      []netip.Prefix // empty: any address
 	Secure     bool           // the listener is HTTPS: the cookie gets the Secure attribute
 	Log        *slog.Logger
+	Audit      *audit.Log       // the security audit log; nil records nothing
 	Now        func() time.Time // tests set it
 }
 
@@ -216,6 +218,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(s.opts.Allow) > 0 && !s.allowed(r) {
+			s.denied(r, "", "allow_list")
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -274,22 +277,44 @@ func remote(r *http.Request) string {
 // and, for anything but GET, the session's CSRF token in X-CSRF-Token.
 func (s *Server) auth(min string, next func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		change := r.Method != http.MethodGet && r.Method != http.MethodHead
 		sess := s.sessionOf(r)
 		if sess == nil {
+			if change { // a page polling for its session after the sign-in expired is not worth a line
+				s.denied(r, "", "no_session")
+			}
 			writeError(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if change {
 			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) != 1 {
+				s.denied(r, sess.user, "csrf")
 				writeError(w, http.StatusForbidden, "missing or wrong CSRF token")
 				return
 			}
 		}
 		if min == RoleAdmin && sess.role != RoleAdmin {
+			s.denied(r, sess.user, "role")
 			writeError(w, http.StatusForbidden, "this needs the admin role")
 			return
 		}
-		next(w, r, sess)
+		ev, ok := changeEvents[r.Pattern]
+		if !ok || !change {
+			next(w, r, sess)
+			return
+		}
+		rec := &statusWriter{ResponseWriter: w}
+		defer func() {
+			// Also when the handler panics: the change may have been made. (net/http's own recovery answers 500
+			// or closes the connection.)
+			status := rec.status
+			if p := recover(); p != nil {
+				status = http.StatusInternalServerError
+				defer panic(p)
+			}
+			s.changed(r, sess, ev, status)
+		}()
+		next(rec, r, sess)
 	}
 }
 
@@ -352,15 +377,24 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	// lock-out check before the first of them fails. The reservation is ended by the deferred release whatever
 	// happens (a return, a panic): only a completed wrong password counts against the address.
 	if !s.admit(ip) {
+		// Not in the audit log: the failures that caused the lock-out are, and so is the lock-out itself.
 		s.log.Warn("sign-in refused: too many failures", "ip", ip)
 		writeError(w, http.StatusTooManyRequests, "too many failed sign-ins; try again later")
 		return
 	}
 	wrong, success := false, false
-	defer func() { s.release(ip, wrong, success) }()
+	defer func() {
+		if s.release(ip, wrong, success) {
+			s.opts.Audit.Record(audit.Record{Event: "admin.login_lockout", Channel: audit.ChannelAdmin, SourceIP: auditIP(r),
+				Outcome: audit.Denied, Reason: "too_many_failures"})
+		}
+	}()
 	user, ok := s.opts.Users.Verify(body.Name, body.Password)
 	if !ok {
 		wrong = true
+		// The audit log does not keep the name that was tried: it may be a password typed in the wrong box.
+		s.opts.Audit.Record(audit.Record{Event: "admin.login_failed", Channel: audit.ChannelAdmin, SourceIP: auditIP(r),
+			Outcome: audit.Denied, Status: http.StatusUnauthorized})
 		s.log.Warn("sign-in failed", "ip", ip, "user", truncate(body.Name, 64))
 		writeError(w, http.StatusUnauthorized, "wrong name or password")
 		return
@@ -380,6 +414,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true, Secure: s.opts.Secure,
 		SameSite: http.SameSiteStrictMode, Expires: sess.expires})
 	s.log.Info("signed in", "ip", ip, "user", user.Name, "role", user.Role)
+	s.record(user.Role, audit.Record{Event: "admin.login_succeeded", Channel: audit.ChannelAdmin, Actor: user.Name,
+		SourceIP: auditIP(r), Outcome: audit.Success, Reason: "role_" + user.Role})
 	writeJSON(w, http.StatusOK, sessionView(sess))
 }
 
@@ -445,12 +481,13 @@ func (s *Server) admit(ip string) bool {
 // release ends an attempt that admit allowed. A wrong password counts against the address; a right one clears the
 // wrong ones counted so far (the attempts of the same address that are still being checked keep their reservation).
 // An attempt that never got as far as a check counts for nothing. An address with nothing left is forgotten.
-func (s *Server) release(ip string, wrong, success bool) {
+// It reports whether this wrong password locked the address out.
+func (s *Server) release(ip string, wrong, success bool) (lockedOut bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f := s.fails[ip]
 	if f == nil {
-		return
+		return false
 	}
 	if f.pending > 0 {
 		f.pending--
@@ -461,12 +498,14 @@ func (s *Server) release(ip string, wrong, success bool) {
 			f.first = s.opts.Now() // the window starts at the first wrong password (after a reset, too)
 		}
 		f.count++
+		lockedOut = f.count == maxFailures
 	case success:
 		f.count = 0
 	}
 	if f.pending == 0 && f.count == 0 {
 		delete(s.fails, ip)
 	}
+	return lockedOut
 }
 
 // makeRoomLocked keeps the table of failing addresses bounded without forgetting everybody at once: first the

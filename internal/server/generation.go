@@ -2,6 +2,7 @@ package server
 
 import (
 	"io"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -38,6 +39,16 @@ type generation struct {
 	retired bool // replaced by a newer one; closes when the last request is done
 	closed  bool
 	closers []io.Closer // document roots and log files
+
+	// auditFile is the audit log this configuration names, opened by buildGeneration. publish hands it to the
+	// Server's audit.Log, which owns it from then on; a generation that is never published closes it.
+	auditFile  *os.File
+	auditID    os.FileInfo // its identity, from Stat when opened
+	auditOwned bool
+	// siteLogs are the site log files this generation opened (also in closers); a published generation is listed in
+	// the Server's siteLogs until it closes, and forget takes it out.
+	siteLogs []os.FileInfo // identities, from Stat when opened
+	forget   func()
 }
 
 // acquire registers a request. It fails only for a generation whose resources
@@ -97,6 +108,13 @@ func (g *generation) closeAll() {
 		c.Close()
 	}
 	g.closers = nil
+	if g.forget != nil {
+		g.forget()
+	}
+	if g.auditOwned && g.auditFile != nil {
+		g.auditFile.Close()
+		g.auditOwned = false
+	}
 }
 
 // poolCloser closes a FastCGI connection pool with the generation.

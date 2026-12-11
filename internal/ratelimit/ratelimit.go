@@ -198,10 +198,10 @@ func (l *Lockout) Locked(key string, now time.Time) (bool, time.Duration) {
 	return false, 0
 }
 
-// Fail records a failure of key.
-func (l *Lockout) Fail(key string, now time.Time) {
+// Fail records a failure of key and reports whether it locked key out (the failure that reached the limit).
+func (l *Lockout) Fail(key string, now time.Time) bool {
 	if l == nil {
-		return
+		return false
 	}
 	s := &l.sh[shardOf(key)]
 	s.mu.Lock()
@@ -223,7 +223,9 @@ func (l *Lockout) Fail(key string, now time.Time) {
 	if f.count++; f.count >= l.max {
 		f.locked = now.Add(l.lock)
 		f.count, f.first = 0, now
+		return true
 	}
+	return false
 }
 
 // Reset forgets key's failures: its next attempt was right.

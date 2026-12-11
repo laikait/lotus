@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/handoff"
 	"github.com/laikait/lotus/internal/metrics"
@@ -152,6 +153,11 @@ func (s *Server) WriteMetrics(w *metrics.Writer) {
 	w.Sample(float64(s.proxy.invalid.Load()), metrics.L("reason", "invalid_header"))
 	w.Sample(float64(s.proxy.timeout.Load()), metrics.L("reason", "timeout"))
 	w.Sample(float64(s.proxy.pendingLimit.Load()), metrics.L("reason", "pending_limit"))
+	w.Counter("lotus_audit_records_total", "Records written to the security audit log since the process started.", float64(s.audit.Written()))
+	w.Family("lotus_audit_dropped_total", "counter", "Security audit records not written, by reason: rate (a flood over the rate limit), queue (the writer was behind), file_full (the file reached 32 MiB and needs rotating), write_error, off (turned off before a queued record was written).")
+	for _, r := range audit.DropReasons {
+		w.Sample(float64(s.audit.Dropped(r)), metrics.L("reason", r))
+	}
 	w.Counter("lotus_requests_dropped_total", "Requests that the HTTP server rejected or saw abandoned before they were routed (malformed, too large, too slow).", float64(s.tracker.dropped.Load()))
 
 	// Per-site request counters. Only the current configuration's sites, and only

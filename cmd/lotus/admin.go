@@ -127,7 +127,7 @@ func (a *app) openAdmin(cfg *model.Config, in *handoff.Inherited) (io.Closer, fu
 		restart = a.requestRestart
 	}
 	srv := admin.New(admin.Options{
-		Restart: restart, Backend: a, Sites: &sitefile.Store{Config: a.path}, PHP: a.phpPools, PHPInstall: phpManager(filepath.Join(filepath.Dir(a.path), "php")), PHPRestart: a.srv.RestartPHPPool, Logs: a.logSources, Traffic: a.traffic, Upstreams: a.upstreamLive, Users: users, SessionTTL: ad.SessionTTL, Allow: ad.Allow, Secure: secure, Log: a.log,
+		Restart: restart, Backend: a, Sites: &sitefile.Store{Config: a.path}, PHP: a.phpPools, PHPInstall: phpManager(filepath.Join(filepath.Dir(a.path), "php")), PHPRestart: a.srv.RestartPHPPool, Logs: a.logSources, Traffic: a.traffic, Upstreams: a.upstreamLive, Users: users, SessionTTL: ad.SessionTTL, Allow: ad.Allow, Secure: secure, Log: a.log, Audit: a.srv.Audit(),
 	})
 	scheme := "http"
 	if secure {
@@ -148,14 +148,18 @@ func (a *app) openAdmin(cfg *model.Config, in *handoff.Inherited) (io.Closer, fu
 	}), serve, nil
 }
 
-// logSources lists the log files the admin may show: the Windows service's log, when it exists, and every site's
-// access and error log that is written to a file. Sources are looked up by id, never by a path from the page.
+// logSources lists the log files the admin may show: the Windows service's log, when it exists, the security audit
+// log, and every site's access and error log that is written to a file. Sources are looked up by id, never by a path
+// from the page.
 func (a *app) logSources() []admin.LogSource {
 	var out []admin.LogSource
 	if p := serviceLogPath(); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			out = append(out, admin.LogSource{ID: "service", Name: "Server log (service output)", Path: p})
 		}
+	}
+	if p := a.srv.Config().AuditLog; p != "" {
+		out = append(out, admin.LogSource{ID: "security-audit", Name: "Security audit log", Path: p})
 	}
 	for _, s := range a.srv.Config().Sites {
 		if t := s.Logs.Access; !t.Off && t.Path != "" {

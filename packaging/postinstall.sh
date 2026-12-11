@@ -16,6 +16,10 @@ ADMIN_PORT="${ADMIN_ADDRESS##*:}"
 getent group lotus >/dev/null || groupadd --system lotus
 getent passwd lotus >/dev/null || useradd --system --gid lotus --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin lotus
 
+# The log folder: the security audit log of main.conf is written there (systemd's LogsDirectory= makes it too, but the
+# service may also be started without systemd).
+install -d -m 0750 -o lotus -g lotus /var/log/lotus
+
 # Is this the first install? The package manager says so (not a file of ours that an interrupted install may have left).
 fresh=no
 case "${1:-}" in

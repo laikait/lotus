@@ -57,7 +57,7 @@ Upgrade: install the newer package the same way. Remove: `sudo apt remove lotus`
 | Managed files (listeners, settings, sites) | `/etc/lotus/sites.d/` | `/usr/local/etc/lotus/sites.d/` |
 | Web directories | `/var/www/<site>` | `/usr/local/www/<site>` (your choice) |
 | Certificates and state | `/var/lib/lotus` | set by you |
-| Logs | `/var/log/lotus` (journal under systemd) | set by you |
+| Logs | `/var/log/lotus` (the security audit log `security-audit.jsonl`; the server log is in the journal under systemd) | set by you |
 | Control socket | `/run/lotus/control.sock` | `/run/lotus/control.sock` |
 | Service account | `lotus` | `lotus` |
 

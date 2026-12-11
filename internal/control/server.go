@@ -8,8 +8,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/laikait/lotus/internal/audit"
 )
 
 // Backend is what the control channel operates on. The application
@@ -50,6 +53,8 @@ type Options struct {
 	ServerName string
 	PID        int
 	Logger     *slog.Logger
+	// Audit is the security audit log; every operator call is recorded there. Nil records nothing.
+	Audit *audit.Log
 	// IdleTimeout overrides the default; tests use it.
 	IdleTimeout time.Duration
 }
@@ -327,13 +332,13 @@ func (s *Server) hello(params json.RawMessage) (any, *Error) {
 	return HelloResult{Protocol: Protocol, Server: s.opts.ServerName, PID: s.opts.PID, Role: roleOperator, Methods: s.methods()}, nil
 }
 
-// operatorMethods change something; they are audited.
-var operatorMethods = map[string]bool{MethodUpgrade: true, MethodReload: true, MethodStop: true, MethodLogsReopen: true, MethodCachePurge: true, MethodCertRenew: true}
+// operatorMethods change something; they are audited, under these event names.
+var operatorMethods = map[string]string{MethodUpgrade: "server.upgrade", MethodReload: "config.reload", MethodStop: "server.stop",
+	MethodLogsReopen: "logs.reopen", MethodCachePurge: "cache.purge", MethodCertRenew: "cert.renew"}
 
 func (s *Server) call(method string, params json.RawMessage, peer peerInfo) (result any, rpcErr *Error) {
 	b := s.opts.Backend
-	audited := operatorMethods[method]
-	if audited {
+	if event, audited := operatorMethods[method]; audited {
 		defer func() {
 			outcome := "ok"
 			if rpcErr != nil {
@@ -341,6 +346,18 @@ func (s *Server) call(method string, params json.RawMessage, peer peerInfo) (res
 			}
 			s.log.Info("control call", "audit", true, "method", method, "outcome", outcome,
 				"peer_uid", peer.UID, "peer_pid", peer.PID)
+			rec := audit.Record{Event: event, Channel: audit.ChannelControl, Outcome: audit.Success}
+			if peer.Known {
+				uid := peer.UID
+				rec.UID, rec.PID = &uid, peer.PID
+			}
+			if rpcErr != nil {
+				rec.Outcome, rec.Reason = audit.Failed, "code_"+strconv.Itoa(rpcErr.Code)
+				if rpcErr.Code == CodeInvalidParams {
+					rec.Outcome = audit.Refused
+				}
+			}
+			s.opts.Audit.Operator(rec)
 		}()
 	}
 

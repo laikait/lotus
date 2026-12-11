@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/router"
 	"github.com/laikait/lotus/internal/staticfiles"
@@ -92,9 +93,11 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 			maxBody = rt.maxBody
 			pages   = rt.site.ErrorPages
 		)
+		var selected *model.Match
 		if route != nil {
 			m := router.SelectMatch(route, router.Request{HTTP: req, ClientIP: clientIP, Scheme: scheme})
 			actions = router.Effective(route, m)
+			selected = m
 			files = rt.filesFor(route)
 			maxBody = route.MaxRequestBody
 			pages = route.ErrorPages
@@ -138,6 +141,12 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 				w.WriteHeader(hr.dec.Redirect.Status)
 				return
 			default:
+				if hr.dec.Status == http.StatusForbidden {
+					// Deny/Require rules, a RewriteRule [F] and the .ht* files guard. A 401 asking for a password
+					// is not recorded here: a wrong password is, where it is checked.
+					rt.audit.Record(audit.Record{Event: "http.htaccess_denied", Channel: audit.ChannelHTTP,
+						SourceIP: audit.IP(clientIP), Site: rt.site.Name, Outcome: audit.Denied, Status: http.StatusForbidden})
+				}
 				pages = overlayPages(pages, hr.dec.ErrorDocs)
 				if hr.dec.IndexSet {
 					if f := rt.filesWithIndex(root, hr.dec.Index); f != nil {
@@ -262,7 +271,14 @@ func (rt *siteRuntime) serve(w0 http.ResponseWriter, r *http.Request, clientIP n
 			case actions.Return != nil:
 				// An explicit body is final and skips error pages, but while an
 				// error page is being served it must still carry the original status.
-				rt.respond(final, out, req, actions.Return, vars)
+				sent := rt.respond(final, out, req, actions.Return, vars)
+				// A `match client_ip` block that refused the request with its own return 401 or 403: recorded once
+				// that answer was sent (not when the block is chosen: a rewrite, a limit or a bad value may answer).
+				if m := selected; m != nil && m.ClientIP != nil && !es.inPage && actions.Return == m.Actions.Return &&
+					sent == m.Actions.Return.Status && (sent == http.StatusForbidden || sent == http.StatusUnauthorized) {
+					rt.audit.Record(audit.Record{Event: "http.client_ip_denied", Channel: audit.ChannelHTTP,
+						SourceIP: audit.IP(clientIP), Site: rt.site.Name, Outcome: audit.Denied, Status: sent})
+				}
 				return target{}, false
 
 			case actions.Proxy != "":
@@ -403,23 +419,24 @@ func (rt *siteRuntime) tryFiles(w http.ResponseWriter, r *http.Request, list []s
 // respond answers a `return` action. A response with an explicit body (text)
 // is final and goes straight to w; a bare status goes through out, so an
 // error page can replace it.
-func (rt *siteRuntime) respond(w, out http.ResponseWriter, r *http.Request, ret *model.Return, vars *router.Vars) {
+// respond answers a `return` and reports the status it sent (another one when the return could not be answered).
+func (rt *siteRuntime) respond(w, out http.ResponseWriter, r *http.Request, ret *model.Return, vars *router.Vars) int {
 	if ret.Status < 200 {
 		rt.log.Error("return: informational status codes can't be a final response", "status", ret.Status)
 		httpError(w, r, "internal server error", http.StatusInternalServerError)
-		return
+		return http.StatusInternalServerError
 	}
 	text, err := router.Expand(ret.Target, vars)
 	if err != nil {
 		httpError(w, r, "bad request", http.StatusBadRequest)
-		return
+		return http.StatusBadRequest
 	}
 	switch ret.Status {
 	case 301, 302, 303, 307, 308:
 		if text == "" {
 			rt.log.Error("return: a redirect needs a target", "status", ret.Status)
 			httpError(w, r, "internal server error", http.StatusInternalServerError)
-			return
+			return http.StatusInternalServerError
 		}
 		w.Header().Set("Location", text)
 		w.WriteHeader(ret.Status)
@@ -430,6 +447,7 @@ func (rt *siteRuntime) respond(w, out http.ResponseWriter, r *http.Request, ret 
 			rt.status(w, r, ret.Status, text)
 		}
 	}
+	return ret.Status
 }
 
 // status writes a plain-text response. An empty body gets the standard status text.

@@ -13,10 +13,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/config"
 	"github.com/laikait/lotus/internal/config/loader"
 	"github.com/laikait/lotus/internal/control"
@@ -106,6 +108,8 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer, rea
 // sockets of the old one instead of binding them, tells the old one when everything is ready, and starts serving
 // only when the old one says so.
 func runServerWith(ctx context.Context, args []string, stdout, stderr io.Writer, ready func(map[string]net.Addr), reloads <-chan struct{}, upgrades <-chan os.Signal) int {
+	reopens, stopReopens := reopenSignal() // SIGUSR1 on Unix: reopen the log files
+	defer stopReopens()
 	fs := flag.NewFlagSet("lotus start", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "configuration file (default "+defaultConfigPath()+")")
@@ -184,6 +188,9 @@ func runServerWith(ctx context.Context, args []string, stdout, stderr io.Writer,
 		fmt.Fprintf(stderr, "lotus: %v\n", err)
 		return exitRuntime
 	}
+	// Runs last (also after the admin and the control channel are closed, and on every early return): what was
+	// recorded is written, at most two seconds more.
+	defer srv.Audit().Close(2 * time.Second)
 
 	a := &app{
 		path: path, insecure: *insecure, srv: srv, rt: rt, log: log, stderr: stderr,
@@ -312,6 +319,7 @@ wait:
 		case <-upgrades:
 			go func() {
 				res, uerr := a.upgrade(control.UpgradeParams{})
+				auditSignal(srv.Audit(), "server.upgrade", uerr)
 				if uerr != nil {
 					log.Error("upgrade (SIGUSR2) did not complete; the running binary keeps serving", "reason", uerr.Message)
 					return
@@ -319,8 +327,16 @@ wait:
 				log.Info("upgrade (SIGUSR2) done", "new_pid", res.NewPID, "binary", res.Binary)
 			}()
 		case <-reloads:
-			if _, rerr := a.reload(""); rerr != nil {
+			_, rerr := a.reload("")
+			auditSignal(srv.Audit(), "config.reload", rerr)
+			if rerr != nil {
 				log.Error("reload did not complete", "reason", rerr.Message)
+			}
+		case <-reopens:
+			_, rerr := a.ReopenLogs()
+			auditSignal(srv.Audit(), "logs.reopen", rerr)
+			if rerr != nil {
+				log.Error("reopening the log files (SIGUSR1) did not complete", "reason", rerr.Message)
 			}
 		}
 	}
@@ -478,4 +494,13 @@ func extendStartTimeout() (stop func()) {
 		once.Do(func() { close(done) })
 		<-finished // no extension is sent after this returns (READY=1 follows)
 	}
+}
+
+// auditSignal records an operation a Unix signal started (SIGHUP, SIGUSR1, SIGUSR2) in the audit log.
+func auditSignal(l *audit.Log, event string, rerr *control.Error) {
+	rec := audit.Record{Event: event, Channel: audit.ChannelSignal, Outcome: audit.Success}
+	if rerr != nil {
+		rec.Outcome, rec.Reason = audit.Failed, "code_"+strconv.Itoa(rerr.Code)
+	}
+	l.Operator(rec)
 }

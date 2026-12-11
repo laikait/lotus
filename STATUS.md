@@ -31,7 +31,7 @@ Reach the **1.0 core server**. The checklist (2026-11-25) counts 9 criteria done
 
 ## Biggest gaps to 1.0 (from the checklist)
 - **Missing:** the built-in module interface (spec §11: build it or move to 1.x), the external security review and a named security suite.
-- **Partial:** `.deb`/`.rpm`/MSI/FreeBSD packages and Windows signing; Symfony, Drupal and Joomla application tests and running them in CI; filesystem cache and stale-while-revalidate; mTLS, audit log and PROXY protocol; binary upgrade and the 1,000-reloads test; no FreeBSD test run; benchmark gate in CI; quick start, operations and upgrade guides; 72-hour soak test.
+- **Partial:** `.deb`/`.rpm`/MSI/FreeBSD packages and Windows signing; Symfony, Drupal and Joomla application tests and running them in CI; filesystem cache and stale-while-revalidate; mTLS; binary upgrade and the 1,000-reloads test; no FreeBSD test run; benchmark gate in CI; quick start, operations and upgrade guides; 72-hour soak test.
 
 ## Unknown, needs the owner
 - Whether CI is green on `513dafc` and the HTTPS and Linux runs of the admin listener were done.

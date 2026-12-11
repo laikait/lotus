@@ -60,6 +60,8 @@ type Config struct {
 	Caches         []CacheZone    `json:"caches,omitempty"`
 	// DefaultSite answers requests whose host matches no site: "" the first site, "none" nobody, or a site's name.
 	DefaultSite string `json:"default_site,omitempty"`
+	// AuditLog is the security audit log file; "" for none.
+	AuditLog string `json:"audit_log,omitempty"`
 	// Compression is the server-wide default; a site starts from it. Nil: off.
 	Compression *Compression `json:"compression,omitempty"`
 	Sites       []Site       `json:"sites"`

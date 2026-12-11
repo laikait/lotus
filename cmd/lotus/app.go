@@ -359,7 +359,7 @@ func (a *app) openControl(cfg *model.Config, in *handoff.Inherited) (io.Closer, 
 	}
 	a.ctlLn, a.ctlPath = ln, path
 	cs := control.NewServer(control.Options{
-		Backend: a, ServerName: "lotus/" + version.Version, PID: os.Getpid(), Logger: a.log,
+		Backend: a, ServerName: "lotus/" + version.Version, PID: os.Getpid(), Logger: a.log, Audit: a.srv.Audit(),
 	})
 	serve := func() {
 		go cs.Serve(ln)

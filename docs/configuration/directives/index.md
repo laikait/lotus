@@ -50,6 +50,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`aliases`](aliases.md) | Additional hostnames served by this site. | `site` |
 | [`allow`](allow.md) | If set, only clients in these networks may reach the admin; others get 403. | `admin`, `metrics` |
 | [`api_token`](api_token.md) | Cloudflare API token with Zone.DNS:Edit (and Zone:Read unless limited to one zone). | `dns` |
+| [`audit_log`](audit_log.md) | The security audit log: one JSON line for every failed sign-in, request refused by a password or address rule, refused PROXY protocol connection, and change made through the web admin, the control channel or a signal. | `server` |
 | [`backend`](backend.md) | A server that requests are sent to: http://host:port, https://host:port or unix:/path. | `upstream` |
 | [`balance`](balance.md) | How requests are spread over the backends. | `upstream` |
 | [`bearer_token`](bearer_token.md) | If set, a request must carry `Authorization: Bearer TOKEN`. | `metrics` |

@@ -16,8 +16,8 @@ A reload applies sites, routes, listeners, PHP pools, runtime, trusted proxies a
 
 - A site writes its own files with a `logs { access "..." }` block (see the [directive reference](configuration/directives/logs.md)). The server's own log is the journal under systemd (`journalctl -u lotus`), `C:\Program Files\Lotus\logs\lotus.log` on Windows.
 - The Logs page of the web admin shows them (administrator accounts only).
-- **Rotation:** rotate with your tool (`logrotate` and others), then run `lotus logs reopen` so LOTUS opens the new files. Without that it keeps writing to the old, renamed file.
-- The web admin and control channel record who did what (sign-ins, changes) in the server log.
+- **Rotation:** rotate with your tool (`logrotate` and others), then run `lotus logs reopen` (or send SIGUSR1 on Linux, FreeBSD and macOS) so LOTUS opens the new files. Without that it keeps writing to the old, renamed file.
+- **Security audit log:** failed sign-ins, requests refused by a password or address rule, refused PROXY protocol connections, and every change made in the web admin, with `lotus` commands or by a signal, one JSON line each, in the file `audit_log` names. New installs turn it on (`/var/log/lotus/security-audit.jsonl`, on Windows `logs\security-audit.jsonl` in the program folder); for an older install add `audit_log "/var/log/lotus/security-audit.jsonl"` to the `server` block of `main.conf` and reload. Rotate it by renaming, never by copy-and-truncate. The fields, the events, the rate limits and a logrotate example: [architecture/audit.md](architecture/audit.md).
 
 ## Backups
 
@@ -42,7 +42,7 @@ Back up these, together:
 - **Metrics:** turn on the `metrics` group (Settings page, or a `metrics { address "127.0.0.1:9180" }` block) and let Prometheus scrape it. Families and how to read them: [architecture/metrics.md](architecture/metrics.md). Keep it on a private address or give it a `bearer_token`.
 - **Health:** `lotus status` (also `--json`) shows the running version, uptime and listeners. `GET /v1/health` on the admin listener answers without a sign-in.
 - **Load balancer:** the Load Balancer page shows each server up or down, its running requests and totals.
-- **Alert on:** `lotus certs` exit 8, 5xx rate, a backend down, the process restarting.
+- **Alert on:** `lotus certs` exit 8, 5xx rate, a backend down, the process restarting, and `lotus_audit_dropped_total{reason="file_full"}` or `{reason="write_error"}` growing (the audit log is not being rotated, or can't be written).
 
 ## Accounts and access
 
@@ -59,6 +59,7 @@ Back up these, together:
 - Put your own load balancers in `trusted_proxies`, so the client address is right for logs, rate limits and `match client_ip`. A TCP load balancer (HAProxy `mode tcp`, AWS Network Load Balancer, Cloudflare Spectrum) sends the client address in a PROXY protocol header instead: turn on `proxy_protocol` on that listener with the balancer's addresses in `proxy_protocol_from` ([architecture/proxy-protocol.md](architecture/proxy-protocol.md)).
 - Set `limits` (connections per address, request body size) and `rate_limit` on login routes. See [architecture/limits.md](architecture/limits.md).
 - Keep the metrics and admin listeners off the public network.
+- Keep the security audit log on (`audit_log`) and ship it off the machine if it must survive a compromise: LOTUS does not make it tamper-evident.
 - Keep LOTUS and PHP updated ([upgrade.md](upgrade.md)); read [SECURITY.md](../SECURITY.md) for reporting a problem.
 
 ## When something is wrong

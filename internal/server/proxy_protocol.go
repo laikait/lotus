@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/proxyproto"
 )
 
@@ -39,6 +40,7 @@ type proxyStats struct {
 	log          logLimiter
 	logq         chan proxyWarning // see warn
 	logging      atomic.Bool       // a writeLog goroutine runs
+	audit        *audit.Log        // the Server's audit log; nil in tests
 }
 
 func newProxyStats() *proxyStats {
@@ -182,6 +184,7 @@ func (l *proxyListener) run() {
 		peer := tcpAddrPort(conn.RemoteAddr())
 		if !l.allowed(peer.Addr()) {
 			conn.Close()
+			l.audit(peer.Addr(), "untrusted_peer") // before the count: a test that sees the count finds the record
 			l.stats.untrusted.Add(1)
 			l.warn("a connection from an address not in proxy_protocol_from was refused", peer.Addr())
 			continue
@@ -237,6 +240,7 @@ func (l *proxyListener) read(conn net.Conn, peer netip.AddrPort, accepted time.T
 			l.stats.timeout.Add(1)
 			l.warn("a connection did not send its PROXY protocol header in time", peer.Addr())
 		} else {
+			l.audit(peer.Addr(), "invalid_header")
 			l.stats.invalid.Add(1)
 			l.warn("a connection had no valid PROXY protocol header: "+err.Error(), peer.Addr())
 		}
@@ -313,6 +317,13 @@ func (g *generation) admits(ctx context.Context, listener string) bool {
 		return l.ProxyProtocol && prefixesContain(l.ProxyFrom, peer.Addr())
 	}
 	return !proxied
+}
+
+// audit records a refused connection in the audit log (timeouts and a full pending table are only counted: they
+// say nothing about who may connect). peer is the connection's own address; what a header claimed is not trusted.
+func (l *proxyListener) audit(peer netip.Addr, reason string) {
+	l.stats.audit.Record(audit.Record{Event: "http.proxy_protocol_denied", Channel: audit.ChannelHTTP,
+		SourceIP: audit.IP(peer), Listener: l.name, Outcome: audit.Denied, Reason: reason})
 }
 
 // proxyWarning is a log line waiting in proxyStats.logq.
