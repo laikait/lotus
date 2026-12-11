@@ -102,7 +102,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+# notify: LOTUS tells systemd when it is ready, and the new process ID after a binary upgrade (lotus upgrade).
+Type=notify
+NotifyAccess=main
 User=%[1]s
 Group=%[1]s
 ExecStart=%[2]s start -config %[3]s
@@ -172,6 +174,8 @@ command=/usr/sbin/daemon
 command_args="-f -P ${pidfile} -u ${lotus_user} -r %[2]s start -config ${lotus_config}"
 extra_commands=reload
 reload_cmd="%[2]s reload"
+# daemon -r would start a second copy when an upgraded process hands over, so lotus upgrade refuses under rc.d.
+export LOTUS_SUPERVISOR=daemon
 stop_cmd="%[2]s stop"
 
 run_rc_command "$1"

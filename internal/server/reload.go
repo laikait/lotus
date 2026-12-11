@@ -41,6 +41,9 @@ func (s *Server) Reload(cfg *model.Config) error {
 // reloadLocked is Reload for callers that hold reloadMu.
 func (s *Server) reloadLocked(cfg *model.Config) error {
 	start := time.Now()
+	if s.closing {
+		return errors.New("the server is shutting down")
+	}
 
 	if items := Unsupported(cfg); len(items) > 0 {
 		return &UnsupportedError{Items: items}
@@ -151,6 +154,9 @@ func (s *Server) TryReload(cfg *model.Config) error {
 func (s *Server) ReopenLogs() (int, error) {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
+	if s.closing {
+		return 0, errors.New("the server is shutting down")
+	}
 	old := s.gen.Load()
 	g, err := s.buildGeneration(old.cfg)
 	if err != nil {

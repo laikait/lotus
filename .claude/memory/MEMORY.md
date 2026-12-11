@@ -1,0 +1,2 @@
+- [Codex workflow](codex-workflow.md) — plan with Codex, code, review with Codex, fix, then report (from 2026-12-02)
+- [OS change](os-change-2026-12-02.md) — 2026-12-02 owner switching OS; memory lives in repo .claude/memory; remap Windows paths, Codex path, WSL steps

@@ -20,6 +20,7 @@ import (
 	"github.com/laikait/lotus/internal/config"
 	"github.com/laikait/lotus/internal/config/loader"
 	"github.com/laikait/lotus/internal/config/model"
+	"github.com/laikait/lotus/internal/handoff"
 	"github.com/laikait/lotus/internal/phpinstall"
 	"github.com/laikait/lotus/internal/server"
 	"github.com/laikait/lotus/internal/sitefile"
@@ -87,24 +88,29 @@ func (c *limitedConn) Close() error {
 	return err
 }
 
-// openAdmin starts the web admin when the configuration has an admin block. It returns what to close on shutdown.
+// openAdmin prepares the web admin when the configuration has an admin block. It returns what to close on shutdown
+// and the function that starts answering.
 // The listener is opened here, so an address in use fails the start instead of leaving the admin silently off.
-func (a *app) openAdmin(cfg *model.Config) (io.Closer, error) {
+func (a *app) openAdmin(cfg *model.Config, in *handoff.Inherited) (io.Closer, func(), error) {
 	ad := cfg.Admin
 	if ad == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	ln, err := net.Listen("tcp", ad.Address)
+	ln, err := in.Listener(handoff.KindAdmin, "", ad.Address) // the old process's socket, in an upgrade
+	if err == nil && ln == nil {
+		ln, err = net.Listen("tcp", ad.Address)
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	a.admRaw, a.admAddr = ln, ad.Address
 	ln = limitListener(ln, maxAdminConns)
 	secure := false
 	if ad.Certificate != "" {
 		cert, err := tls.LoadX509KeyPair(ad.Certificate, ad.CertificateKey)
 		if err != nil {
 			ln.Close()
-			return nil, fmt.Errorf("admin certificate: %w", err)
+			return nil, nil, fmt.Errorf("admin certificate: %w", err)
 		}
 		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}})
 		secure = true
@@ -112,7 +118,7 @@ func (a *app) openAdmin(cfg *model.Config) (io.Closer, error) {
 	users := admin.Users{Path: adminUsersPath(a.path, ad)}
 	if list, err := users.List(); err != nil {
 		ln.Close()
-		return nil, err
+		return nil, nil, err
 	} else if len(list) == 0 {
 		a.log.Warn("the admin has no accounts: nobody can sign in", "users_file", users.Path, "fix", "run: lotus admin passwd NAME")
 	}
@@ -123,17 +129,23 @@ func (a *app) openAdmin(cfg *model.Config) (io.Closer, error) {
 	srv := admin.New(admin.Options{
 		Restart: restart, Backend: a, Sites: &sitefile.Store{Config: a.path}, PHP: a.phpPools, PHPInstall: phpManager(filepath.Join(filepath.Dir(a.path), "php")), PHPRestart: a.srv.RestartPHPPool, Logs: a.logSources, Traffic: a.traffic, Upstreams: a.upstreamLive, Users: users, SessionTTL: ad.SessionTTL, Allow: ad.Allow, Secure: secure, Log: a.log,
 	})
-	go func() {
-		if err := srv.Serve(ln); err != nil {
-			a.log.Error("the admin listener stopped", "error", err)
-		}
-	}()
 	scheme := "http"
 	if secure {
 		scheme = "https"
 	}
-	a.log.Info("admin ready", "url", scheme+"://"+ad.Address+"/")
-	return adminCloser{srv}, nil
+	serve := func() {
+		go func() {
+			if err := srv.Serve(ln); err != nil {
+				a.log.Error("the admin listener stopped", "error", err)
+			}
+		}()
+		a.log.Info("admin ready", "url", scheme+"://"+ad.Address+"/")
+	}
+	return closerFunc(func() error {
+		err := adminCloser{srv}.Close()
+		ln.Close() // when Serve never ran
+		return err
+	}), serve, nil
 }
 
 // logSources lists the log files the admin may show: the Windows service's log, when it exists, and every site's

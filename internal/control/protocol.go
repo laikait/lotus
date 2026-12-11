@@ -47,6 +47,7 @@ const (
 	MethodCacheStatus    = "lotus.cache.status"
 	MethodCachePurge     = "lotus.cache.purge"
 	MethodHello          = "lotus.hello"
+	MethodUpgrade        = "lotus.upgrade"
 	roleOperator         = "operator"
 )
 
@@ -249,4 +250,20 @@ type HealthCheck struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
+}
+
+// UpgradeParams are the parameters of lotus.upgrade.
+type UpgradeParams struct {
+	// Binary is the absolute path of the new lotus executable. Empty: the path the server was started from (where a
+	// package or an installer put the new version).
+	Binary string `json:"binary,omitempty"`
+}
+
+// UpgradeResult is the result of a successful lotus.upgrade: the new process serves, the old one is finishing its
+// running requests and then exits.
+type UpgradeResult struct {
+	OldPID  int    `json:"old_pid"`
+	NewPID  int    `json:"new_pid"`
+	Binary  string `json:"binary"`
+	Version string `json:"version,omitempty"` // the new binary's version, as `lotus version` prints it
 }

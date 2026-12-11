@@ -1,6 +1,6 @@
 # Upgrade guide
 
-LOTUS never changes your configuration when it is upgraded. The program is replaced and the service restarts. **There is no zero-downtime binary upgrade yet** (passing the listening sockets to a new process is on the 1.0 checklist): a restart means a brief moment when new connections wait, and requests in flight get up to 30 s to finish.
+LOTUS never changes your configuration when it is upgraded. The program is replaced and the service restarts: a brief moment when new connections wait, and requests in flight get up to 30 s to finish. **On Linux** you can instead switch to the new program without a restart: `lotus upgrade` passes the listening sockets to it, so no connection is refused ([architecture/binary-upgrade.md](architecture/binary-upgrade.md); see "Without a restart" below).
 
 ## Before
 
@@ -17,11 +17,23 @@ Run the new setup program over the old one. It stops and removes the old service
 
 Package: install the newer one (`sudo apt install ./lotus_X_amd64.deb`, `sudo dnf install ./lotus-X-1.x86_64.rpm`). It keeps `/etc/lotus` and restarts the service. A unit file you changed by hand: put your changes in a drop-in (`sudo systemctl edit lotus`), because the package replaces the unit.
 
-By hand: `sudo install -m 0755 lotus /usr/local/bin/lotus && sudo systemctl restart lotus`. If the systemd unit came from an older LOTUS, make it again with `sudo lotus service install --force` (newer units let the web admin save into the configuration folder).
+By hand: `sudo install -m 0755 lotus /usr/local/bin/lotus && sudo systemctl restart lotus`. If the systemd unit came from an older LOTUS, make it again with `sudo lotus service install --force` (newer units let the web admin save into the configuration folder, and are `Type=notify`, which `lotus upgrade` needs).
+
+### Without a restart
+
+Replace the program file, then ask the running server to switch to it:
+
+```sh
+sudo install -m 0755 lotus /usr/local/bin/lotus      # or the package's /usr/bin/lotus
+sudo -u lotus lotus upgrade                          # --binary FILE for another file
+lotus status                                         # a new pid and version
+```
+
+The new program first checks the configuration; if it refuses it, or fails to start, the running server is unchanged and the command says why. Once the new process serves, the old one finishes its running requests and exits. It needs the current unit (`Type=notify`): under a unit from an older LOTUS the command refuses, so install the unit and restart once. Things kept in memory start empty in the new process: web admin sign-ins, the response cache, rate-limit counters. Open HTTP/3 connections are closed (clients reconnect). A package upgrade still restarts the service.
 
 ## FreeBSD and macOS
 
-Replace the program, then `service lotus restart` (FreeBSD) or stop and start it by hand (macOS).
+Replace the program, then `service lotus restart` (FreeBSD) or stop and start it by hand (macOS). `lotus upgrade` is refused under the FreeBSD rc.d service for now (its `daemon -r` would start a second copy).
 
 ## After
 

@@ -127,7 +127,7 @@ systemctl status lotus
 journalctl -u lotus -f                # the log
 ```
 
-`lotus service unit` prints the unit without writing it (`--user NAME`, `--binary PATH`, `--config FILE` change what it contains). The unit runs LOTUS as `lotus`, not root; ports 80 and 443 work through `CAP_NET_BIND_SERVICE`. It restarts after a crash (`Restart=on-failure`), and `systemctl reload lotus` runs `lotus reload`. The file system is read-only to the service except `/var/lib/lotus`, `/var/log/lotus` and `/run/lotus`: **a site that writes files (uploads, a cache folder, PHP sessions) needs its folder added** with `sudo systemctl edit lotus`:
+`lotus service unit` prints the unit without writing it (`--user NAME`, `--binary PATH`, `--config FILE` change what it contains). The unit runs LOTUS as `lotus`, not root; ports 80 and 443 work through `CAP_NET_BIND_SERVICE`. It restarts after a crash (`Restart=on-failure`), and `systemctl reload lotus` runs `lotus reload`. It is `Type=notify`: LOTUS tells systemd when it is ready, and gives it the new process ID when `lotus upgrade` switches to a new program without a restart ([upgrade.md](upgrade.md)). The control socket is `/run/lotus/control.sock` (the unit's `RuntimeDirectory`), so `sudo -u lotus lotus reload` and `lotus upgrade` find it. The file system is read-only to the service except `/var/lib/lotus`, `/var/log/lotus` and `/run/lotus`: **a site that writes files (uploads, a cache folder, PHP sessions) needs its folder added** with `sudo systemctl edit lotus`:
 
 ```
 [Service]

@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/laikait/lotus/internal/acme"
@@ -20,6 +22,7 @@ import (
 	"github.com/laikait/lotus/internal/config/loader"
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/control"
+	"github.com/laikait/lotus/internal/handoff"
 	"github.com/laikait/lotus/internal/server"
 	"github.com/laikait/lotus/pkg/version"
 )
@@ -29,6 +32,8 @@ type stopRequest struct {
 	graceful bool
 	timeout  time.Duration
 	restart  bool // exit with exitRestart afterwards, so that a service manager starts the server again
+	upgraded bool // a new binary took over the sockets (binary upgrade); this process finishes and exits with 0
+	failed   bool // stop with an error exit code (an upgrade failed after systemd took the new process)
 }
 
 // app is a running server plus what is needed to reload and control it. It
@@ -47,6 +52,24 @@ type app struct {
 	res      *config.Result
 
 	stop chan stopRequest
+
+	// For binary upgrade (upgrade_unix.go).
+	exe     string       // the path this binary was started from
+	ctlLn   net.Listener // the control socket; nil when the channel is off
+	ctlPath string
+	admRaw  net.Listener // the admin's TCP socket before the connection limit and TLS; nil without an admin
+	admAddr string
+	// upgradeMu is held while an upgrade runs; handedOver is set when a new binary took over the sockets. stopping
+	// (guarded by upgradeMu) is set when the process has begun to stop: no upgrade starts after that.
+	upgradeMu  sync.Mutex
+	handedOver atomic.Bool
+	stopping   bool
+	// lostSuccessor (guarded by upgradeMu) is set when the new process exited after systemd was told it is the main
+	// one: this process stops with an error exit code, whatever asked it to stop.
+	lostSuccessor bool
+	// takingOver is set while this process, started by an upgrade, waits for the old one to hand over: it starts no
+	// upgrade of its own until then.
+	takingOver atomic.Bool
 }
 
 var _ control.Backend = (*app)(nil)
@@ -101,6 +124,11 @@ func (a *app) reload(path string) (control.ReloadResult, *control.Error) {
 
 // Reload implements control.Backend.
 func (a *app) Reload(path string) (control.ReloadResult, *control.Error) { return a.reload(path) }
+
+// Upgrade replaces the running binary without dropping connections (Linux and FreeBSD; upgrade_unix.go).
+func (a *app) Upgrade(p control.UpgradeParams) (control.UpgradeResult, *control.Error) {
+	return a.upgrade(p)
+}
 
 // Status implements control.Backend.
 func (a *app) Status() control.Status {
@@ -302,25 +330,49 @@ func diagnosticsOf(e *control.Error) []diag.Diagnostic {
 // configuration it uses the platform default, and a failure there only
 // disables the channel (with a warning): a development server shouldn't need
 // /run/lotus. A path the administrator chose that doesn't work is an error.
-// The returned closer is nil when the channel is off.
-func (a *app) openControl(cfg *model.Config) (io.Closer, error) {
+// The returned closer is nil when the channel is off. Nothing is answered until serve is called.
+//
+// In a new binary started by an upgrade the socket of the old process is taken over when the path is the same. Its
+// file is then never removed by this process (the old one may still need it if the upgrade is called off); a later
+// start removes it as a socket nobody answers on.
+func (a *app) openControl(cfg *model.Config, in *handoff.Inherited) (io.Closer, func(), error) {
 	path, explicit := cfg.Control.Socket, cfg.Control.Socket != ""
 	if !explicit {
 		path = control.DefaultSocketPath()
 	}
-	ln, err := control.Listen(path)
+	ln, err := in.Listener(handoff.KindControl, "", path)
+	if ln != nil {
+		if ul, ok := ln.(*net.UnixListener); ok {
+			ul.SetUnlinkOnClose(false)
+		}
+	}
+	if err == nil && ln == nil {
+		ln, err = control.Listen(path)
+	}
 	if err != nil {
 		if explicit {
-			return nil, err
+			return nil, nil, err
 		}
 		a.log.Warn("control channel disabled: lotus reload, stop and status will not work", "socket", path, "reason", err.Error(),
 			"fix", "set control { socket \"/path/to/control.sock\" } in the configuration")
-		return nil, nil
+		return nil, nil, nil
 	}
+	a.ctlLn, a.ctlPath = ln, path
 	cs := control.NewServer(control.Options{
 		Backend: a, ServerName: "lotus/" + version.Version, PID: os.Getpid(), Logger: a.log,
 	})
-	go cs.Serve(ln)
-	a.log.Info("control channel ready", "socket", path)
-	return cs, nil
+	serve := func() {
+		go cs.Serve(ln)
+		a.log.Info("control channel ready", "socket", path)
+	}
+	return closerFunc(func() error {
+		err := cs.Close()
+		ln.Close() // when Serve never ran
+		return err
+	}), serve, nil
 }
+
+// closerFunc is a function as an io.Closer.
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }

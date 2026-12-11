@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -137,6 +138,56 @@ func cmdReload(args []string, stdout, stderr io.Writer) int {
 	for _, item := range res.RestartRequired {
 		fmt.Fprintf(stdout, "note: restart the service to apply: %s\n", item)
 	}
+	return exitOK
+}
+
+// cmdUpgrade asks the running server to switch to a new binary without dropping connections (Linux and FreeBSD).
+func cmdUpgrade(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("lotus upgrade", flag.ContinueOnError)
+	socket := controlFlags(fs)
+	bin := fs.String("binary", "", "the new lotus executable (default: the path the server was started from)")
+	if !parseNoArgs(fs, args, stderr, "lotus upgrade [--control SOCKET] [--binary FILE]") {
+		return exitUsage
+	}
+	p := control.UpgradeParams{Binary: *bin}
+	if p.Binary != "" {
+		abs, err := filepath.Abs(p.Binary)
+		if err != nil {
+			fmt.Fprintf(stderr, "lotus: %v\n", err)
+			return exitUsage
+		}
+		p.Binary = abs
+	}
+	c, code := dial(*socket, stderr)
+	if c == nil {
+		return code
+	}
+	defer c.Close()
+	c.Timeout = 4 * time.Minute // longer than the server's own limits for checking and starting the new binary
+
+	var res control.UpgradeResult
+	if err := c.Call(control.MethodUpgrade, p, &res); err != nil {
+		var ce *control.Error
+		if errors.As(err, &ce) {
+			for _, d := range diagnosticsOf(ce) {
+				printDiagnostic(stderr, d)
+			}
+			var data struct {
+				ServerStops bool `json:"server_stops"`
+			}
+			_ = json.Unmarshal(ce.Data, &data)
+			if data.ServerStops {
+				fmt.Fprintf(stderr, "lotus: upgrade failed and the server stops: %s\n", ce.Message)
+			} else {
+				fmt.Fprintf(stderr, "lotus: upgrade not done, the running server is unchanged: %s\n", ce.Message)
+			}
+		} else {
+			fmt.Fprintf(stderr, "lotus: %v\n", err)
+		}
+		return exitCodeFor(err)
+	}
+	fmt.Fprintf(stdout, "upgraded: process %d serves now (%s)\n", res.NewPID, res.Version)
+	fmt.Fprintf(stdout, "the old process %d finishes its running requests and exits\n", res.OldPID)
 	return exitOK
 }
 

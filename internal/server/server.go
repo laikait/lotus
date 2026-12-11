@@ -25,6 +25,7 @@ import (
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/fastcgi"
 	"github.com/laikait/lotus/internal/fspath"
+	"github.com/laikait/lotus/internal/handoff"
 	"github.com/laikait/lotus/internal/logging"
 	"github.com/laikait/lotus/internal/proxy"
 	"github.com/laikait/lotus/internal/staticfiles"
@@ -41,6 +42,9 @@ type Options struct {
 	Stderr io.Writer
 	// Now returns the current time, for certificate checks. Nil is time.Now.
 	Now func() time.Time
+	// Inherited are the sockets passed by the process this one replaces (binary upgrade). Start (or Prepare) takes
+	// the ones the configuration uses instead of binding them again. Nil binds everything.
+	Inherited *handoff.Inherited
 }
 
 // Server runs the listeners of one configuration, and can switch to a new
@@ -84,8 +88,26 @@ type Server struct {
 
 	errc chan error
 
-	mu      sync.Mutex
-	started bool
+	mu       sync.Mutex
+	prepared bool // the sockets are bound (Prepare)
+	started  bool // serving (Activate)
+	inherit  *handoff.Inherited
+	released bool // releaseBound ran
+
+	// handingOver is set by ShutdownAfterHandover: every answer closes its connection.
+	handingOver atomic.Bool
+	// closing (guarded by reloadMu) is set when a shutdown begins (BeginShutdown): no reload changes the listeners after the
+	// shutdown has taken its list of them.
+	closing bool
+}
+
+// BeginShutdown marks the server as shutting down, after any reload in progress has finished: no reload or log
+// reopen changes anything after it. Shutdown and ShutdownAfterHandover call it; a caller may call it first, so that
+// the wait for a running reload does not count against the shutdown's deadline.
+func (s *Server) BeginShutdown() {
+	s.reloadMu.Lock()
+	s.closing = true
+	s.reloadMu.Unlock()
 }
 
 type boundListener struct {
@@ -93,6 +115,7 @@ type boundListener struct {
 	srv   *http.Server
 	https bool
 	ln    net.Listener
+	raw   net.Listener   // ln without the connection limiter, for passing the socket to a new binary
 	h3    *h3Listener    // HTTP/3 on the same port number; nil when off
 	udp   net.PacketConn // the UDP socket for h3, bound together with the TCP listener
 	// altSvc is the Alt-Svc header value announcing HTTP/3 on responses over
@@ -100,6 +123,9 @@ type boundListener struct {
 	altSvc atomic.Pointer[string]
 	// retired is set when a reload stops this listener, so that closing its sockets is not reported as a failure.
 	retired atomic.Bool
+	// served is closed when the Serve loop returns (after startServing); every connection it accepted is then known
+	// to the connection tracker.
+	served chan struct{}
 }
 
 // New prepares a server: it opens document roots and log files, loads
@@ -127,6 +153,7 @@ func New(cfg *model.Config, opts Options) (*Server, error) {
 		opts:          opts,
 		limiter:       newConnLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxConnectionsPerIP),
 		defaultAccess: logging.NewAccess(opts.Stdout),
+		inherit:       opts.Inherited,
 		// Room for a failure of every listener, also of the ones a reload adds later.
 		errc: make(chan error, len(cfg.Listeners)+64),
 	}
@@ -394,16 +421,42 @@ func (s *Server) logWriter(g *generation, t model.LogTarget, def io.Writer) (io.
 // Start binds every listener and begins serving. If any listener can't be
 // bound, nothing is left running and the error says which one.
 func (s *Server) Start() error {
+	if err := s.Prepare(); err != nil {
+		return err
+	}
+	return s.Activate()
+}
+
+// Prepare binds every listener (or takes the inherited socket) without serving yet. A new binary in an upgrade
+// prepares, tells the old process, and activates only when the old one agrees, so that nothing it accepted is lost
+// if the upgrade is called off. If any listener can't be bound, nothing is left open.
+func (s *Server) Prepare() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.started {
+	if s.prepared {
 		return errors.New("server already started")
 	}
+	defer func() { s.inherit = nil }() // only the first start takes inherited sockets
 	for _, bl := range s.listeners {
 		if err := s.bindTCP(bl); err != nil {
 			s.releaseBound()
 			return fmt.Errorf("listener %q: %w", bl.conf.Name, err)
 		}
+	}
+	if err := s.startMetrics(s.gen.Load().cfg); err != nil {
+		s.releaseBound()
+		return err
+	}
+	s.prepared = true
+	return nil
+}
+
+// Activate begins serving on the listeners Prepare bound.
+func (s *Server) Activate() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.prepared || s.started {
+		return errors.New("server not prepared, or already started")
 	}
 	limits := s.gen.Load().cfg.Limits
 	for _, bl := range s.listeners {
@@ -414,10 +467,6 @@ func (s *Server) Start() error {
 			s.releaseBound()
 			return fmt.Errorf("listener %q: %w", bl.conf.Name, err)
 		}
-	}
-	if err := s.startMetrics(s.gen.Load().cfg); err != nil {
-		s.releaseBound()
-		return err
 	}
 	s.started = true
 	if s.metrics != nil {
@@ -431,10 +480,24 @@ func (s *Server) Start() error {
 	return nil
 }
 
+// Release closes what Prepare opened (sockets, document roots, log files), for a start that is called off before
+// Activate. It does nothing once the server serves: use Shutdown then.
+func (s *Server) Release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		s.releaseBound()
+	}
+}
+
 // releaseBound closes what Start had bound when it fails. A server that failed
 // to start can't be started again, so the document roots and log files that New
 // opened are released too.
 func (s *Server) releaseBound() {
+	if s.released {
+		return
+	}
+	s.released = true
 	for _, other := range s.listeners {
 		if other.ln != nil {
 			other.ln.Close()
@@ -457,6 +520,7 @@ func (s *Server) releaseBound() {
 }
 
 func (s *Server) serve(bl *boundListener) {
+	defer close(bl.served)
 	var err error
 	if bl.https {
 		err = bl.srv.ServeTLS(bl.ln, "", "") // certificates come from TLSConfig.GetCertificate
@@ -495,9 +559,48 @@ func (s *Server) RejectedConnections() uint64 { return s.limiter.rejected.Load()
 // their client address had too many open.
 func (s *Server) RejectedPerIPConnections() uint64 { return s.limiter.rejectedIP.Load() }
 
+// ShutdownAfterHandover is Shutdown for a process whose sockets a new binary has taken over (binary upgrade): no
+// request that reached this process may go unanswered. net/http's own ways to wind down (Shutdown, and
+// SetKeepAlivesEnabled(false), which closes idle connections at once) drop a connection whose first request has not
+// fully arrived after about 5 seconds, though the header timeout may allow more; and a connection accepted just before
+// the listener closed is in that state. So this process first stops accepting, makes every answer close its
+// connection and closes the connections that wait idle between requests, and waits until each connection it
+// accepted has had its answer (a new one for as long as the header timeout allows its first request to take), while
+// the new process accepts everything new. Shutdown then finds only connections that have nothing more to send.
+func (s *Server) ShutdownAfterHandover(ctx context.Context) error {
+	s.BeginShutdown()
+	s.handingOver.Store(true)
+	list := s.listenerList()
+	for _, bl := range list {
+		bl.stopAccepting()
+	}
+	for _, bl := range list {
+		if bl.served == nil {
+			continue
+		}
+		select {
+		case <-bl.served:
+		case <-ctx.Done():
+		}
+	}
+	grace := max(newConnGrace, time.Duration(s.gen.Load().cfg.Limits.HeaderTimeout))
+	for ctx.Err() == nil {
+		s.tracker.closeIdle(grace) // also those that became idle after an answer that began before handingOver was set
+		if s.tracker.busy(grace) == 0 {
+			break
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+		}
+	}
+	return s.Shutdown(ctx)
+}
+
 // Shutdown stops accepting connections, lets running requests finish until ctx
 // ends, then closes everything. It is safe to call more than once.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.BeginShutdown()
 	var wg sync.WaitGroup
 	list := s.listenerList()
 	errs := make(chan error, 2*len(list))

@@ -26,14 +26,14 @@
 | Log of the server | the journal (systemd) | `C:\Program Files\Lotus\logs\lotus.log` |
 | Certificates | `/var/lib/lotus/certs` | `C:\Program Files\Lotus\certs` |
 | HTTP/3 | UDP port as configured | the OS may refuse the UDP port; the other protocols keep working |
-| Binary upgrade without a restart | planned (not built) | not planned |
+| Binary upgrade without a restart | `lotus upgrade` or `SIGUSR2` (Linux; FreeBSD only in the foreground, refused under rc.d; [binary-upgrade.md](architecture/binary-upgrade.md)) | not available: restart the service (requests get 30 s) |
 | Signed programs | no signing for Linux packages yet | not signed yet: "Unknown publisher" at install |
 
 ## Not tested
 
 - FreeBSD: the program, the rc.d script and the installation steps have never run on a FreeBSD host.
 - macOS: nothing beyond the Go tests in CI; there is no service support.
-- Linux: the packages under real systemd, `dnf` installs of PHP, a non-root service run of the PHP installer.
+- Linux: the packages under real systemd (including `lotus upgrade` handing the main process over to the new pid), `dnf` installs of PHP, a non-root service run of the PHP installer.
 - Windows: the installer wizard and an upgrade over an older install have been run by the owner only; the service restart button has been tried by the owner only.
 
 The list is kept in [roadmap/1.0-checklist.md](roadmap/1.0-checklist.md) and [../CLAUDE.md](../CLAUDE.md).

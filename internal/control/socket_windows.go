@@ -10,3 +10,6 @@ package control
 func checkDirectory(string) error { return nil }
 
 func restrictSocket(string) error { return nil }
+
+// ownRunDir is false: there is no /run on Windows.
+func ownRunDir(string) bool { return false }

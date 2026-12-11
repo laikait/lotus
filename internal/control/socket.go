@@ -26,7 +26,10 @@ func DefaultSocketPath() string {
 	case "darwin":
 		return filepath.Join(os.TempDir(), "lotus", "control.sock")
 	}
-	if os.Geteuid() == 0 {
+	if os.Geteuid() == 0 || ownRunDir("/run/lotus") {
+		// A service run as its own account (the packages' `lotus`) gets /run/lotus from systemd's RuntimeDirectory,
+		// owned by that account: use it, so that `sudo -u lotus lotus reload` finds the socket. A per-user folder in
+		// /tmp would be hidden by the unit's PrivateTmp.
 		return "/run/lotus/control.sock"
 	}
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {

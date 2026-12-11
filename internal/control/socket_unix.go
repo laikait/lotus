@@ -37,3 +37,13 @@ func restrictSocket(path string) error {
 	}
 	return nil
 }
+
+// ownRunDir reports whether dir is a directory owned by the user running this process.
+func ownRunDir(dir string) bool {
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
+}

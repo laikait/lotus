@@ -2,13 +2,18 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/laikait/lotus/internal/config/model"
+	"github.com/laikait/lotus/internal/handoff"
 	"github.com/laikait/lotus/internal/vhost"
 )
 
@@ -46,18 +51,154 @@ func (s *Server) newBoundListener(cfg *model.Config, l model.Listener) *boundLis
 
 // bindTCP binds the TCP socket of bl (and the UDP socket next to it when it serves HTTP/3).
 func (s *Server) bindTCP(bl *boundListener) error {
-	var ln net.Listener
-	var err error
-	if bl.conf.HTTP3 {
-		ln, bl.udp, err = listenTCPAndUDP(bl.conf.Address)
-	} else {
-		ln, err = net.Listen("tcp", bl.conf.Address)
-	}
+	ln, udp, err := s.adopt(bl)
 	if err != nil {
 		return err
 	}
+	if ln == nil {
+		if bl.conf.HTTP3 {
+			ln, udp, err = listenTCPAndUDP(bl.conf.Address)
+		} else {
+			ln, err = net.Listen("tcp", bl.conf.Address)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	bl.udp = udp
+	bl.raw = ln
 	bl.ln = s.limiter.wrap(ln)
 	return nil
+}
+
+// adopt takes the sockets of bl from the process this one replaces (binary upgrade), or returns nil when there are
+// none. A listener that turns HTTP/3 on gets a new UDP socket on the port of the inherited TCP one.
+func (s *Server) adopt(bl *boundListener) (net.Listener, net.PacketConn, error) {
+	in := s.inherit
+	ln, err := in.Listener(handoff.KindTCP, bl.conf.Name, bl.conf.Address)
+	if err != nil || ln == nil {
+		return nil, nil, err
+	}
+	if !bl.conf.HTTP3 {
+		return ln, nil, nil
+	}
+	udp, err := in.PacketConn(handoff.KindUDP, bl.conf.Name, bl.conf.Address)
+	if err == nil && udp == nil {
+		host, _, _ := net.SplitHostPort(bl.conf.Address)
+		udp, err = net.ListenPacket("udp", net.JoinHostPort(host, strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)))
+	}
+	if err != nil {
+		ln.Close()
+		return nil, nil, fmt.Errorf("http3 (UDP): %w", err)
+	}
+	return ln, udp, nil
+}
+
+// ExportSockets duplicates the sockets in use (site listeners, their HTTP/3 sockets, the metrics listener) for a new
+// binary. The caller closes the files. Listeners must not change meanwhile: the caller holds off reloads.
+func (s *Server) ExportSockets() ([]handoff.Export, error) {
+	var out []handoff.Export
+	fail := func(err error) ([]handoff.Export, error) {
+		for _, e := range out {
+			e.File.Close()
+		}
+		return nil, err
+	}
+	add := func(k handoff.Key, x any) error {
+		f, err := socketFile(x)
+		if err != nil {
+			return fmt.Errorf("socket %s: %w", k, err)
+		}
+		out = append(out, handoff.Export{Key: k, File: f})
+		return nil
+	}
+	for _, bl := range s.listenerList() {
+		if bl.raw == nil || bl.retired.Load() {
+			continue
+		}
+		if err := add(handoff.Key{Kind: handoff.KindTCP, Name: bl.conf.Name, Addr: bl.conf.Address}, bl.raw); err != nil {
+			return fail(err)
+		}
+		if bl.h3 != nil {
+			if err := add(handoff.Key{Kind: handoff.KindUDP, Name: bl.conf.Name, Addr: bl.conf.Address}, bl.h3.udp); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	if s.metrics != nil {
+		if err := add(handoff.Key{Kind: handoff.KindMetrics, Addr: s.metrics.addr}, s.metrics.ln); err != nil {
+			return fail(err)
+		}
+	}
+	return out, nil
+}
+
+// socketFile duplicates the descriptor of a listener or packet socket.
+func socketFile(x any) (*os.File, error) {
+	if f, ok := x.(interface{ File() (*os.File, error) }); ok {
+		return f.File()
+	}
+	return nil, fmt.Errorf("%T has no descriptor", x)
+}
+
+// PauseHTTP3 stops answering HTTP/3, so that a new binary can read the UDP sockets: requests that are running get
+// grace to finish, then the QUIC connections close (their clients open new ones, with the new binary). The sockets
+// themselves stay open. resume starts HTTP/3 again on them (the upgrade was called off); release lets them go. If a
+// socket can't be copied for resume, nothing is paused and the error says why.
+func (s *Server) PauseHTTP3(grace time.Duration) (resume func() error, release func(), err error) {
+	type paused struct {
+		bl *boundListener
+		f  *os.File
+	}
+	var list []paused
+	for _, bl := range s.listenerList() {
+		if bl.h3 == nil || bl.retired.Load() {
+			continue
+		}
+		f, err := socketFile(bl.h3.udp)
+		if err != nil {
+			for _, p := range list {
+				p.f.Close()
+			}
+			return nil, nil, fmt.Errorf("listener %q (HTTP/3): %w", bl.conf.Name, err)
+		}
+		list = append(list, paused{bl, f})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, p := range list {
+		h := p.bl.h3
+		p.bl.h3 = nil
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = h.stop(ctx)
+		}()
+	}
+	wg.Wait()
+	release = func() {
+		for _, p := range list {
+			p.f.Close()
+		}
+	}
+	resume = func() error {
+		defer release()
+		limits := s.gen.Load().cfg.Limits
+		var errs []error
+		for _, p := range list {
+			pc, err := net.FilePacketConn(p.f)
+			if err == nil {
+				p.bl.udp = pc
+				err = s.startH3(p.bl, limits)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("listener %q (HTTP/3): %w", p.bl.conf.Name, err))
+			}
+		}
+		return errors.Join(errs...)
+	}
+	return resume, release, nil
 }
 
 // release closes what is bound, without waiting for requests. It is safe on a listener that is half made.
@@ -92,6 +233,7 @@ func (bl *boundListener) stopAccepting() {
 
 // startServing begins answering on a bound listener.
 func (s *Server) startServing(bl *boundListener) {
+	bl.served = make(chan struct{})
 	go s.serve(bl)
 	kind := "http"
 	if bl.https {

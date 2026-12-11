@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/laikait/lotus/internal/config/model"
+	"github.com/laikait/lotus/internal/handoff"
 	"github.com/laikait/lotus/internal/metrics"
 	"github.com/laikait/lotus/pkg/version"
 )
@@ -303,8 +304,9 @@ func (s *Server) writeCertificateMetrics(w *metrics.Writer) {
 
 // metricsServer serves the metrics on their own listener.
 type metricsServer struct {
-	srv *http.Server
-	ln  net.Listener
+	srv  *http.Server
+	ln   net.Listener
+	addr string // the address as the configuration writes it
 }
 
 // maxScrapes is how many scrapes may run at once; further ones get 503.
@@ -316,7 +318,10 @@ func (s *Server) startMetrics(cfg *model.Config) error {
 	if m == nil {
 		return nil
 	}
-	ln, err := net.Listen("tcp", m.Address)
+	ln, err := s.inherit.Listener(handoff.KindMetrics, "", m.Address)
+	if err == nil && ln == nil {
+		ln, err = net.Listen("tcp", m.Address)
+	}
 	if err != nil {
 		return fmt.Errorf("metrics listener: %w", err)
 	}
@@ -374,7 +379,7 @@ func (s *Server) startMetrics(cfg *model.Config) error {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
-	s.metrics = &metricsServer{srv: srv, ln: ln}
+	s.metrics = &metricsServer{srv: srv, ln: ln, addr: m.Address}
 	return nil
 }
 

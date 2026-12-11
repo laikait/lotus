@@ -600,3 +600,31 @@ func TestCloseLetsARunningRequestFinish(t *testing.T) {
 		t.Fatal("Close did not return after the request finished")
 	}
 }
+
+// Serve called after Close (a process that stopped before it began to answer on the control socket) closes the
+// listener and returns at once, and serves nothing.
+func TestServeAfterCloseServesNothing(t *testing.T) {
+	s := NewServer(Options{Backend: &fakeBackend{}, ServerName: "t", PID: 1})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ln) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve after Close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		ln.Close()
+		t.Fatal("Serve after Close did not return")
+	}
+	if c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second); err == nil {
+		c.Close()
+		t.Error("the listener is still open")
+	}
+}

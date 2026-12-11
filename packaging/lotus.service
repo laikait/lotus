@@ -5,7 +5,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+# notify: LOTUS tells systemd when it is ready, and the new process ID after a binary upgrade (lotus upgrade).
+Type=notify
+NotifyAccess=main
 User=lotus
 Group=lotus
 ExecStart=/usr/bin/lotus start -config /etc/lotus/main.conf

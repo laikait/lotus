@@ -36,6 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdStart(args[1:], stdout, stderr)
 	case "reload":
 		return cmdReload(args[1:], stdout, stderr)
+	case "upgrade":
+		return cmdUpgrade(args[1:], stdout, stderr)
 	case "stop":
 		return cmdStop(args[1:], stdout, stderr)
 	case "status":
@@ -109,6 +111,8 @@ Commands:
                               Bring a file up to the config language version this build understands
   reload [--control SOCKET] [--config FILE]
                               Make the running server load its configuration again
+  upgrade [--binary FILE] [--control SOCKET]
+                              Switch to a new lotus binary without dropping connections (Linux, FreeBSD; also SIGUSR2)
   stop [--now] [--timeout 30s]
                               Stop the running server, letting requests finish
   status [--json]             Show the running server's state
@@ -135,11 +139,11 @@ Commands:
                               Translate an Nginx configuration to LOTUS and list what needs review
   help                        Show this help
 
-The reload, stop, status, certs, cache and logs commands talk to the running server through its control
+The reload, upgrade, stop, status, certs, cache and logs commands talk to the running server through its control
 socket (default %s; set another with --control or LOTUS_CONTROL).
 
 Exit codes: 0 success, 1 usage error, 2 invalid configuration, 3 no running server,
-4 permission denied, 5 reload already running, 6 uses a feature not implemented yet,
+4 permission denied, 5 reload or upgrade already running, 6 uses a feature not implemented yet,
 7 not found, 8 a certificate is missing, expired or about to expire (lotus certs),
 9 a file would change (lotus config format or migrate --check),
 10 the server could not start or failed.

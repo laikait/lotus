@@ -86,9 +86,14 @@ func NewServer(opts Options) *Server {
 	return &Server{opts: opts, log: opts.Logger, slots: make(chan struct{}, MaxConnections), conns: map[*connState]struct{}{}}
 }
 
-// Serve accepts connections until the listener is closed.
+// Serve accepts connections until the listener is closed. After Close it closes ln and returns at once.
 func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		ln.Close()
+		return nil
+	}
 	s.ln = ln
 	s.mu.Unlock()
 	for {
@@ -109,7 +114,17 @@ func (s *Server) Serve(ln net.Listener) error {
 			s.log.Warn("control connection refused: too many connections")
 			continue
 		}
+		// Registered under the same lock as closed: once Close has begun, no connection is served and wg gets no
+		// Add while Close waits on it.
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			<-s.slots
+			conn.Close()
+			return nil
+		}
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go func() {
 			defer s.wg.Done()
 			defer func() { <-s.slots }()
@@ -283,7 +298,21 @@ func fail(id json.RawMessage, code int, msg string) response {
 }
 
 func (s *Server) methods() []string {
-	return []string{MethodStatus, MethodHealth, MethodReload, MethodStop, MethodLogsReopen, MethodConfigInspect, MethodSiteList, MethodCertList, MethodCertRenew, MethodCacheStatus, MethodCachePurge}
+	m := []string{MethodStatus, MethodHealth, MethodReload, MethodStop, MethodLogsReopen, MethodConfigInspect, MethodSiteList, MethodCertList, MethodCertRenew, MethodCacheStatus, MethodCachePurge}
+	if _, ok := s.opts.Backend.(Upgrader); ok {
+		m = append(m, MethodUpgrade)
+	}
+	return m
+}
+
+// Upgrader is a Backend that can replace its binary without dropping connections (lotus.upgrade). It is optional: a
+// backend without it answers CodeMethodNotFound.
+type Upgrader interface {
+	// Upgrade starts the new binary with the listening sockets, waits until it serves, and then lets the old process
+	// finish and exit. On any failure before that the old process keeps serving as before. An upgrade already
+	// running, or a reload, is CodeReloadInProgress; a platform or service manager that can't do it
+	// CodeNotSupported; a configuration the new binary refuses CodeConfigInvalid.
+	Upgrade(p UpgradeParams) (UpgradeResult, *Error)
 }
 
 func (s *Server) hello(params json.RawMessage) (any, *Error) {
@@ -299,7 +328,7 @@ func (s *Server) hello(params json.RawMessage) (any, *Error) {
 }
 
 // operatorMethods change something; they are audited.
-var operatorMethods = map[string]bool{MethodReload: true, MethodStop: true, MethodLogsReopen: true, MethodCachePurge: true, MethodCertRenew: true}
+var operatorMethods = map[string]bool{MethodUpgrade: true, MethodReload: true, MethodStop: true, MethodLogsReopen: true, MethodCachePurge: true, MethodCertRenew: true}
 
 func (s *Server) call(method string, params json.RawMessage, peer peerInfo) (result any, rpcErr *Error) {
 	b := s.opts.Backend
@@ -377,6 +406,20 @@ func (s *Server) call(method string, params json.RawMessage, peer peerInfo) (res
 			return nil, err
 		}
 		res, err := b.Reload(p.Config)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
+	case MethodUpgrade:
+		u, ok := b.(Upgrader)
+		if !ok {
+			break
+		}
+		var p UpgradeParams
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		res, err := u.Upgrade(p)
 		if err != nil {
 			return nil, err
 		}

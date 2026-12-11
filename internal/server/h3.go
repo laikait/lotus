@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/laikait/lotus/internal/config/model"
@@ -31,6 +32,8 @@ type h3Listener struct {
 	udp net.PacketConn
 	// port is the UDP port, which Alt-Svc announces.
 	port int
+	// closing is set by stop, so that the serving goroutine does not report the close as a failure.
+	closing atomic.Bool
 }
 
 // limitedQUIC accepts QUIC connections and holds each to the same connection
@@ -117,21 +120,36 @@ func (s *Server) startH3(bl *boundListener, limits model.Limits) error {
 	alt := fmt.Sprintf(`h3=":%d"; ma=%d`, h.port, int(altSvcMaxAge/time.Second))
 	bl.altSvc.Store(&alt)
 	go func() {
-		if err := srv.ServeListener(h.ln); err != nil && err != http.ErrServerClosed && !bl.retired.Load() {
+		if err := srv.ServeListener(h.ln); err != nil && err != http.ErrServerClosed && !bl.retired.Load() && !h.closing.Load() {
 			s.errc <- fmt.Errorf("listener %q (HTTP/3): %w", bl.conf.Name, err)
 		}
 	}()
 	return nil
 }
 
-// stop shuts the HTTP/3 side down: running requests get until ctx ends.
+// stop shuts the HTTP/3 side down: running requests get until ctx ends. Then this process's UDP socket is closed at
+// once, so that it stops reading the socket (another process may take it over in a binary upgrade); quic-go's own
+// close, which waits for request handlers and handshakes, finishes in the background.
 func (h *h3Listener) stop(ctx context.Context) error {
-	err := h.srv.Shutdown(ctx)
-	if err != nil {
-		h.srv.Close()
+	h.closing.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		err := h.srv.Shutdown(ctx)
+		if err != nil {
+			h.srv.Close()
+		}
+		done <- err
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
 	}
-	h.ln.Close()
+	// This process's UDP socket first: it stops reading the socket now. Closing the QUIC listener waits for
+	// handshakes in progress, which a stalled certificate lookup could hold up; it finishes in the background.
 	h.udp.Close()
+	go h.ln.Close()
 	return err
 }
 

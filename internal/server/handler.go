@@ -59,7 +59,16 @@ type listenerHandler struct {
 
 func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	served(r.Context())
+	if !served(r.Context()) {
+		// Its connection was closed as it arrived (binary upgrade): no answer at all, not even net/http's implicit
+		// empty 200 should the socket not be closed yet.
+		panic(http.ErrAbortHandler)
+	}
+	if r.ProtoMajor < 3 && h.srv.handingOver.Load() {
+		// A new process took the sockets over: this one winds down. HTTP/1 closes the connection after this answer;
+		// Go's HTTP/2 server sends GOAWAY, so no new stream starts here while the running ones finish.
+		w.Header().Set("Connection", "close")
+	}
 	rec := &recorder{ResponseWriter: w}
 	stats := &h.srv.stats.unrouted // replaced by the site's counters once it is known
 	// A certificate authority validating a name by HTTP-01. It is answered
