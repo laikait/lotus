@@ -192,7 +192,7 @@ func TestListenersAddEditAndDelete(t *testing.T) {
 		t.Errorf("file:\n%s", text)
 	}
 	rec = e.do("GET", "/v1/listeners", "", "", cookie)
-	if !strings.Contains(rec.Body.String(), `"name":"web","address":"0.0.0.0:8081","https":false,"http3":false,"source":"managed"`) {
+	if !strings.Contains(rec.Body.String(), `"name":"web","address":"0.0.0.0:8081","https":false,"http3":false,"proxy_protocol":false,"source":"managed"`) {
 		t.Errorf("list: %s", rec.Body)
 	}
 
@@ -200,6 +200,15 @@ func TestListenersAddEditAndDelete(t *testing.T) {
 	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"[::]:8443","https":true,"http3":true}`, csrf, cookie); rec.Code != 422 {
 		// A tls-off site (the one in main.conf) would be on an https listener: the whole-configuration check says no.
 		t.Logf("change to https: %d %s", rec.Code, rec.Body)
+	}
+	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"127.0.0.1:8082","proxy_protocol":true,"proxy_protocol_from":["10.0.2.15","10.9.0.0/16"]}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("edit with the PROXY protocol: %d %s", rec.Code, rec.Body)
+	}
+	if text, _ = os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile)); !strings.Contains(string(text), `proxy_protocol_from [ "10.0.2.15", "10.9.0.0/16" ]`) {
+		t.Errorf("file with the PROXY protocol:\n%s", text)
+	}
+	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"127.0.0.1:8082","proxy_protocol":true,"proxy_protocol_from":["0.0.0.0/0"]}`, csrf, cookie); rec.Code != 422 {
+		t.Errorf("PROXY protocol from everyone: %d %s", rec.Code, rec.Body)
 	}
 	if rec = e.do("PUT", "/v1/listeners/web", `{"address":"127.0.0.1:8082"}`, csrf, cookie); rec.Code != 200 {
 		t.Fatalf("edit: %d %s", rec.Code, rec.Body)
@@ -272,7 +281,7 @@ func TestTheLastListenerStaysAndTheWizardsAreItsOwn(t *testing.T) {
 	if rec := e.do("DELETE", "/v1/listeners/lotus-https", "", csrf, cookie); rec.Code != 409 {
 		t.Errorf("deleting the wizard's listener: %d %s", rec.Code, rec.Body)
 	}
-	if rec := e.do("GET", "/v1/listeners", "", "", cookie); !strings.Contains(rec.Body.String(), `"name":"lotus-https","address":"0.0.0.0:443","https":true,"http3":false,"source":"https"`) {
+	if rec := e.do("GET", "/v1/listeners", "", "", cookie); !strings.Contains(rec.Body.String(), `"name":"lotus-https","address":"0.0.0.0:443","https":true,"http3":false,"proxy_protocol":false,"source":"https"`) {
 		t.Errorf("list: %s", rec.Body)
 	}
 }

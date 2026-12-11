@@ -1208,17 +1208,19 @@
           act.appendChild(el("span", "In a configuration file on the server", "muted"));
         }
         var made = { managed: "Here", https: "HTTPS setup", config: "A configuration file" }[l.source] || l.source;
-        return [l.name, l.address, l.https ? "yes" : "no", l.http3 ? "yes" : "no", on.length ? on.join(", ") : "-", made, act];
+        var pp = l.proxy_protocol ? "from " + (l.proxy_protocol_from || []).join(", ") : "no";
+        return [l.name, l.address, l.https ? "yes" : "no", l.http3 ? "yes" : "no", pp, on.length ? on.join(", ") : "-", made, act];
       });
-      fillRows("lis-rows", rows, 7, "No listeners.");
+      fillRows("lis-rows", rows, 8, "No listeners.");
     }).catch(failed);
   }
 
   function updateListenerForm() {
     $("li-custom-wrap").hidden = $("li-host").value !== "custom";
-    var secure = $("li-https").checked;
-    $("li-http3-wrap").hidden = !secure;
-    if (!secure) $("li-http3").checked = false;
+    var secure = $("li-https").checked, proxied = $("li-proxy").checked;
+    $("li-http3-wrap").hidden = !secure || proxied; // QUIC carries no PROXY header
+    if (!secure || proxied) $("li-http3").checked = false;
+    $("li-proxy-wrap").hidden = !proxied;
   }
 
   function openListenerForm(l) {
@@ -1232,6 +1234,8 @@
     $("li-port").value = a.port || "80";
     $("li-https").checked = !!(l && l.https);
     $("li-http3").checked = !!(l && l.http3);
+    $("li-proxy").checked = !!(l && l.proxy_protocol);
+    $("li-proxy-from").value = l && l.proxy_protocol_from ? l.proxy_protocol_from.join("\n") : "";
     updateListenerForm();
     $("lis-errors").hidden = true;
     $("lis-form").hidden = false;
@@ -1243,6 +1247,7 @@
   $("lis-add").addEventListener("click", function () { openListenerForm(null); });
   $("lis-cancel").addEventListener("click", closeListenerForm);
   $("li-host").addEventListener("change", updateListenerForm);
+  $("li-proxy").addEventListener("change", updateListenerForm);
   $("li-https").addEventListener("change", function () {
     // Plain HTTP on 80 and HTTPS on 443 are what people mean: follow the toggle while the port is still the usual one.
     if ($("li-https").checked && $("li-port").value === "80") $("li-port").value = "443";
@@ -1255,7 +1260,9 @@
     var host = $("li-host").value === "custom" ? $("li-custom").value.trim() : $("li-host").value;
     if (host.indexOf(":") >= 0 && host.charAt(0) !== "[") host = "[" + host + "]"; // an IPv6 address needs brackets
     var name = listenerEditing || $("li-name").value.trim();
-    var body = { address: host + ":" + $("li-port").value, https: $("li-https").checked, http3: $("li-http3").checked };
+    var body = { address: host + ":" + $("li-port").value, https: $("li-https").checked, http3: $("li-http3").checked,
+      proxy_protocol: $("li-proxy").checked,
+      proxy_protocol_from: $("li-proxy").checked ? $("li-proxy-from").value.split(/[\s,]+/).filter(function (x) { return x; }) : [] };
     var btn = $("lis-save");
     btn.disabled = true; $("lis-errors").hidden = true;
     api("PUT", "/v1/listeners/" + encodeURIComponent(name), body).then(function () {

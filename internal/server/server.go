@@ -53,6 +53,8 @@ type Server struct {
 	log     *slog.Logger
 	opts    Options
 	limiter *connLimiter
+	// proxy counts the connections of listeners with proxy_protocol on.
+	proxy *proxyStats
 	// defaultAccess is shared by all generations so lines from the old and the
 	// new one never interleave.
 	defaultAccess *logging.Access
@@ -115,7 +117,7 @@ type boundListener struct {
 	srv   *http.Server
 	https bool
 	ln    net.Listener
-	raw   net.Listener   // ln without the connection limiter, for passing the socket to a new binary
+	raw   net.Listener   // ln without the connection limiter or the PROXY header reader, for passing the socket to a new binary
 	h3    *h3Listener    // HTTP/3 on the same port number; nil when off
 	udp   net.PacketConn // the UDP socket for h3, bound together with the TCP listener
 	// altSvc is the Alt-Svc header value announcing HTTP/3 on responses over
@@ -152,6 +154,7 @@ func New(cfg *model.Config, opts Options) (*Server, error) {
 		log:           opts.Logger,
 		opts:          opts,
 		limiter:       newConnLimiter(cfg.Limits.MaxConnections, cfg.Limits.MaxConnectionsPerIP),
+		proxy:         newProxyStats(),
 		defaultAccess: logging.NewAccess(opts.Stdout),
 		inherit:       opts.Inherited,
 		// Room for a failure of every listener, also of the ones a reload adds later.
@@ -572,7 +575,7 @@ func (s *Server) ShutdownAfterHandover(ctx context.Context) error {
 	s.handingOver.Store(true)
 	list := s.listenerList()
 	for _, bl := range list {
-		bl.stopAccepting()
+		bl.stopAccepting(true)
 	}
 	for _, bl := range list {
 		if bl.served == nil {
@@ -581,6 +584,8 @@ func (s *Server) ShutdownAfterHandover(ctx context.Context) error {
 		select {
 		case <-bl.served:
 		case <-ctx.Done():
+			bl.abortPending() // PROXY headers still on their way: the deadline has passed
+			<-bl.served
 		}
 	}
 	grace := max(newConnGrace, time.Duration(s.gen.Load().cfg.Limits.HeaderTimeout))

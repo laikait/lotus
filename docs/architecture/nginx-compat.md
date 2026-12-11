@@ -56,6 +56,9 @@ After converting, run `lotus config validate site.conf`, then `lotus config expl
 | `client_max_body_size`, `keepalive_timeout`, `client_header_timeout` | `max_request_body`, `idle_timeout`, `header_timeout` |
 | `set_real_ip_from` | `trusted_proxies` |
 
+`listen ... proxy_protocol` (with `real_ip_header proxy_protocol`) is not converted: the report says so, and the
+LOTUS listener needs `proxy_protocol true` and `proxy_protocol_from` with the addresses of `set_real_ip_from` by hand.
+
 ## Decisions the translator makes for you
 
 - **A port 80 server that only redirects to https is merged into the https server.** LOTUS has one site per host name, and a name can't be defined twice, so the usual pair (`listen 80; return 301 https://$host$request_uri;` and `listen 443 ssl;` with the same names) becomes one site on both listeners. Every route of the site gets a first `match { scheme "http"  return 301 "https://{host}{uri}" }`, and a `route "/"` is added when there is none, so every path is covered. A catch-all redirect server (`server_name _`) stays a site of its own. The ACME `location /.well-known/acme-challenge/` of such a server is dropped: LOTUS answers HTTP-01 challenges itself.

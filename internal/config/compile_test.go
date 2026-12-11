@@ -39,7 +39,7 @@ func TestCompileDefaults(t *testing.T) {
 	if cfg.Runtime.MaxProcs != 0 || cfg.Runtime.MemoryLimit != 0 {
 		t.Errorf("runtime = %+v", cfg.Runtime)
 	}
-	if len(cfg.Listeners) != 1 || cfg.Listeners[0] != (model.Listener{Name: "http", Address: "0.0.0.0:80"}) {
+	if len(cfg.Listeners) != 1 || !cfg.Listeners[0].Same(model.Listener{Name: "http", Address: "0.0.0.0:80"}) {
 		t.Errorf("listeners = %+v", cfg.Listeners)
 	}
 	s := cfg.Sites[0]
@@ -528,5 +528,21 @@ server {
 	x := bySite["custom.test"]
 	if x == nil || len(x.Allow) != 2 || x.OnUnsupported != model.HTAccessIgnore || time.Duration(x.Recheck) != 10*time.Second {
 		t.Errorf("custom: %+v", x)
+	}
+}
+
+func TestProxyProtocolIsCompiled(t *testing.T) {
+	src := cfg(`listen "edge" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "2001:db8:10::/48", "10.0.2.15", "::ffff:192.0.2.0/120" ] }`)
+	c := compile(t, src)
+	l := c.Listeners[len(c.Listeners)-1]
+	var got []string
+	for _, p := range l.ProxyFrom {
+		got = append(got, p.String())
+	}
+	// IPv4-mapped entries in IPv4 form, sorted.
+	if !l.ProxyProtocol || strings.Join(got, " ") != "10.0.2.15/32 192.0.2.0/24 2001:db8:10::/48" {
+		t.Errorf("%+v -> %v", l, got)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/laikait/lotus/internal/config/diag"
 	"github.com/laikait/lotus/internal/config/loader"
 	"github.com/laikait/lotus/internal/config/model"
+	"github.com/laikait/lotus/internal/config/schema"
 	"github.com/laikait/lotus/internal/htaccess"
 )
 
@@ -313,6 +314,21 @@ func (c *compiler) listener(d *ast.Directive) model.Listener {
 				l.HTTPS = str(arg(r, 0)) == "https"
 			case "http3":
 				l.HTTP3 = boolean(arg(r, 0))
+			case "proxy_protocol":
+				l.ProxyProtocol = boolean(arg(r, 0))
+			case "proxy_protocol_from":
+				for _, s := range strs(arg(r, 0)) {
+					if p, ok := schema.ProxyFromPrefix(s); ok && !slices.Contains(l.ProxyFrom, p) {
+						l.ProxyFrom = append(l.ProxyFrom, p)
+					}
+				}
+				// Sorted, so that only reordering the list keeps the running listener on a reload.
+				slices.SortFunc(l.ProxyFrom, func(a, b netip.Prefix) int {
+					if c := a.Addr().Compare(b.Addr()); c != 0 {
+						return c
+					}
+					return a.Bits() - b.Bits()
+				})
 			}
 		}
 	}

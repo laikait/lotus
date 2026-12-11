@@ -146,6 +146,12 @@ func (s *Server) WriteMetrics(w *metrics.Writer) {
 	w.Family("lotus_connections_rejected_total", "counter", "Connections closed at once because a limit was reached, by limit.")
 	w.Sample(float64(s.limiter.rejected.Load()), metrics.L("limit", "max_connections"))
 	w.Sample(float64(s.limiter.rejectedIP.Load()), metrics.L("limit", "max_connections_per_ip"))
+	w.Gauge("lotus_proxy_protocol_pending", "Connections whose PROXY protocol header is being read.", float64(len(s.proxy.pending)))
+	w.Family("lotus_proxy_protocol_rejected_total", "counter", "Connections to a listener with proxy_protocol that were closed before their header was accepted, by reason.")
+	w.Sample(float64(s.proxy.untrusted.Load()), metrics.L("reason", "untrusted_peer"))
+	w.Sample(float64(s.proxy.invalid.Load()), metrics.L("reason", "invalid_header"))
+	w.Sample(float64(s.proxy.timeout.Load()), metrics.L("reason", "timeout"))
+	w.Sample(float64(s.proxy.pendingLimit.Load()), metrics.L("reason", "pending_limit"))
 	w.Counter("lotus_requests_dropped_total", "Requests that the HTTP server rejected or saw abandoned before they were routed (malformed, too large, too slow).", float64(s.tracker.dropped.Load()))
 
 	// Per-site request counters. Only the current configuration's sites, and only

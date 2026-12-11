@@ -81,7 +81,7 @@ func (c *conv) parseListen(n *Node) (listenSpec, bool) {
 			strings.HasPrefix(f, "sndbuf=") || strings.HasPrefix(f, "fastopen=") || strings.HasPrefix(f, "setfib="):
 			// socket tuning and protocol switches LOTUS decides itself
 		case f == "proxy_protocol":
-			c.flag(nil, n, Unsupported, "PROXY protocol is not implemented yet")
+			c.flag(nil, n, Unsupported, "the PROXY protocol is not converted: add `proxy_protocol true` and `proxy_protocol_from` (the addresses of set_real_ip_from) to the LOTUS listener by hand")
 		default:
 			c.flag(nil, n, Approximated, fmt.Sprintf("the listen parameter %q was dropped", f))
 		}

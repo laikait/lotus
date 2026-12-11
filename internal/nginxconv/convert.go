@@ -541,7 +541,7 @@ func (c *conv) realIPHeader(n *Node) {
 		c.ok(n)
 		return
 	}
-	c.flag(nil, n, Approximated, "LOTUS reads the client address from X-Forwarded-For and Forwarded (and PROXY protocol) of trusted_proxies only")
+	c.flag(nil, n, Approximated, "LOTUS reads the client address from X-Forwarded-For and Forwarded of trusted_proxies only; for real_ip_header proxy_protocol, use proxy_protocol and proxy_protocol_from on the listener")
 }
 
 func (c *conv) sslProtocols(n *Node) {

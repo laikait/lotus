@@ -174,6 +174,25 @@ type Listener struct {
 	Address string `json:"address"`
 	HTTPS   bool   `json:"https"`
 	HTTP3   bool   `json:"http3"`
+	// ProxyProtocol makes every connection start with a PROXY protocol header (version 1 or 2), accepted only from
+	// the networks in ProxyFrom; the client address comes from the header.
+	ProxyProtocol bool `json:"proxy_protocol,omitempty"`
+	// ProxyFrom lists the load balancers allowed to connect, sorted and without duplicates.
+	ProxyFrom []netip.Prefix `json:"proxy_protocol_from,omitempty"`
+}
+
+// Same reports whether two listeners are configured alike (a reload keeps the running one then).
+func (l Listener) Same(o Listener) bool {
+	if l.Name != o.Name || l.Address != o.Address || l.HTTPS != o.HTTPS || l.HTTP3 != o.HTTP3 ||
+		l.ProxyProtocol != o.ProxyProtocol || len(l.ProxyFrom) != len(o.ProxyFrom) {
+		return false
+	}
+	for i := range l.ProxyFrom {
+		if l.ProxyFrom[i] != o.ProxyFrom[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Limits are connection, size and timeout limits.

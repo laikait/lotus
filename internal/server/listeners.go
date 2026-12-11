@@ -39,6 +39,15 @@ func (s *Server) newBoundListener(cfg *model.Config, l model.Listener) *boundLis
 		ConnState:         s.tracker.hook,
 		ConnContext:       s.tracker.connContext,
 	}
+	if l.ProxyProtocol {
+		srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+			ctx = s.tracker.connContext(ctx, c)
+			if pc := proxyConnOf(c); pc != nil {
+				ctx = context.WithValue(ctx, proxyPeerKey{}, pc.peer)
+			}
+			return ctx
+		}
+	}
 	if l.HTTPS {
 		srv.TLSConfig = newTLSConfig(cfg.TLS.MinVersion, func() *vhost.Table[*siteRuntime] {
 			return s.gen.Load().tables[name]
@@ -67,7 +76,11 @@ func (s *Server) bindTCP(bl *boundListener) error {
 	}
 	bl.udp = udp
 	bl.raw = ln
-	bl.ln = s.limiter.wrap(ln)
+	if bl.conf.ProxyProtocol {
+		bl.ln = newProxyListener(ln, bl.conf.ProxyFrom, s.limiter, s.proxy, s.log, bl.conf.Name)
+	} else {
+		bl.ln = s.limiter.wrap(ln)
+	}
 	return nil
 }
 
@@ -219,15 +232,26 @@ func (bl *boundListener) release() {
 
 // stopAccepting closes the sockets at once, so that another listener can take the port, and marks bl so that the
 // serving goroutines don't report the close as a failure. Requests that are running are untouched: drainListener
-// waits for them.
-func (bl *boundListener) stopAccepting() {
+// waits for them. With keepPending, a PROXY protocol listener still finishes the headers it is reading and serves
+// those connections (a binary upgrade: no one else will); otherwise they are closed (a reload that replaces the
+// listener: its allow list may have changed).
+func (bl *boundListener) stopAccepting(keepPending bool) {
 	bl.retired.Store(true)
 	if bl.h3 != nil {
 		bl.h3.ln.Close()
 		bl.h3.udp.Close()
 	}
-	if bl.ln != nil {
+	if pl, ok := bl.ln.(*proxyListener); ok && keepPending {
+		pl.stopAccepting()
+	} else if bl.ln != nil {
 		bl.ln.Close()
+	}
+}
+
+// abortPending closes the connections whose PROXY header is still being read (after stopAccepting(true)).
+func (bl *boundListener) abortPending() {
+	if pl, ok := bl.ln.(*proxyListener); ok {
+		pl.abort()
 	}
 }
 
@@ -317,7 +341,7 @@ func (s *Server) prepareListeners(cfg *model.Config) (*listenerChange, error) {
 	kept := map[string]*boundListener{}
 	var want []model.Listener // new, or changed
 	for _, l := range cfg.Listeners {
-		if bl, ok := byName[l.Name]; ok && bl.conf == l {
+		if bl, ok := byName[l.Name]; ok && bl.conf.Same(l) {
 			kept[l.Name] = bl
 			continue
 		}
@@ -337,7 +361,7 @@ func (s *Server) prepareListeners(cfg *model.Config) (*listenerChange, error) {
 		}
 	}
 	for _, r := range ch.early {
-		r.stopAccepting()
+		r.stopAccepting(false)
 	}
 	failed := func(err error) (*listenerChange, error) {
 		for _, b := range ch.fresh {

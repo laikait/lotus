@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/laikait/lotus/internal/config"
 	"github.com/laikait/lotus/internal/config/loader"
 	"github.com/laikait/lotus/internal/config/model"
+	"github.com/laikait/lotus/internal/config/schema"
 )
 
 // The managed server file holds the server-level settings that the admin may change: PHP pools, listeners, upstream groups,
@@ -52,7 +54,14 @@ type ListenerSpec struct {
 	Address string `json:"address"`         // host:port, such as 0.0.0.0:80, 127.0.0.1:8080 or [::]:443
 	HTTPS   bool   `json:"https,omitempty"` // TLS on this listener
 	HTTP3   bool   `json:"http3,omitempty"` // also HTTP/3 over UDP on the same port; needs HTTPS
+	// ProxyProtocol: every connection starts with a PROXY protocol header from one of the load balancers in ProxyFrom
+	// (addresses or networks). Not with HTTP/3.
+	ProxyProtocol bool     `json:"proxy_protocol,omitempty"`
+	ProxyFrom     []string `json:"proxy_protocol_from,omitempty"`
 }
+
+// MaxProxyFrom is the most entries a listener's proxy_protocol_from list holds on the Listeners page.
+const MaxProxyFrom = 32
 
 // MaxListeners is the most listeners the managed file holds.
 const MaxListeners = 20
@@ -170,6 +179,16 @@ func NormalizeServer(sp ServerSpec) ServerSpec {
 		if !l.HTTPS {
 			l.HTTP3 = false // HTTP/3 is TLS only
 		}
+		var from []string
+		for _, f := range l.ProxyFrom {
+			if f = strings.TrimSpace(f); f != "" {
+				from = append(from, f)
+			}
+		}
+		l.ProxyFrom = from
+		if !l.ProxyProtocol {
+			l.ProxyFrom = nil
+		}
 	}
 	sp.Upstreams = normalizeUpstreams(sp.Upstreams)
 	sp.Caches = normalizeCaches(sp.Caches)
@@ -258,6 +277,9 @@ func ValidateServer(sp ServerSpec) error {
 		if l.HTTP3 && !l.HTTPS {
 			return fmt.Errorf("listener %q: HTTP/3 needs HTTPS", l.Name)
 		}
+		if err := validateProxyFrom(l); err != nil {
+			return fmt.Errorf("listener %q: %w", l.Name, err)
+		}
 	}
 	if err := validateUpstreams(sp.Upstreams); err != nil {
 		return err
@@ -287,6 +309,39 @@ func ValidateServer(sp ServerSpec) error {
 	return nil
 }
 
+// validateProxyFrom checks the PROXY protocol settings of a listener, as the configuration check does.
+func validateProxyFrom(l ListenerSpec) error {
+	if !l.ProxyProtocol {
+		return nil
+	}
+	if l.HTTP3 {
+		return errors.New("HTTP/3 can't be used with the PROXY protocol (QUIC carries no PROXY header): use another listener for it")
+	}
+	if len(l.ProxyFrom) == 0 {
+		return errors.New("the PROXY protocol needs the addresses of the load balancers that may connect")
+	}
+	if len(l.ProxyFrom) > MaxProxyFrom {
+		return fmt.Errorf("at most %d load balancer addresses", MaxProxyFrom)
+	}
+	seen := map[netip.Prefix]bool{}
+	for _, f := range l.ProxyFrom {
+		if strings.ContainsAny(f, "\"\\\n") {
+			return fmt.Errorf("%q is not an IP address or network", f)
+		}
+		p, ok := schema.ProxyFromPrefix(f)
+		switch {
+		case !ok:
+			return fmt.Errorf("%q is not an IP address or network (such as 10.0.2.15 or 10.0.2.0/24)", f)
+		case p.Bits() == 0:
+			return fmt.Errorf("%q would let every address send a PROXY header: list only your load balancers", f)
+		case seen[p]:
+			return fmt.Errorf("%q is listed twice", f)
+		}
+		seen[p] = true
+	}
+	return nil
+}
+
 // RenderServer is the text of the managed server file for a normalized, valid spec.
 func RenderServer(sp ServerSpec) string {
 	var b strings.Builder
@@ -310,6 +365,16 @@ func RenderServer(sp ServerSpec) string {
 		}
 		if l.HTTP3 {
 			b.WriteString("    http3 true\n")
+		}
+		if l.ProxyProtocol {
+			b.WriteString("    proxy_protocol true\n    proxy_protocol_from [")
+			for i, f := range l.ProxyFrom {
+				if i > 0 {
+					b.WriteString(",")
+				}
+				fmt.Fprintf(&b, " %q", f)
+			}
+			b.WriteString(" ]\n")
 		}
 		b.WriteString("}\n")
 	}

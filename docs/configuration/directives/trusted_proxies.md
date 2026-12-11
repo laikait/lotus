@@ -18,7 +18,7 @@ trusted_proxies <networks>
 
 ### Description
 
-Networks whose X-Forwarded-For / Forwarded headers and PROXY protocol headers are believed when working out the client IP.
+Networks whose X-Forwarded-For / Forwarded headers are believed when working out the client IP. PROXY protocol headers are set per listener (proxy_protocol_from), not here.
 
 ### Security
 

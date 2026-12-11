@@ -57,16 +57,10 @@ func (l *limitListener) Accept() (net.Conn, error) {
 // reports false, having counted the rejection, when the server-wide limit or
 // the per-address limit is reached; otherwise release must be called when the
 // connection ends.
-func (c *connLimiter) acquire(remote net.Addr) (release func(), ok bool) {
-	select {
-	case c.slots <- struct{}{}:
-	default:
-		c.rejected.Add(1)
-		return nil, false
-	}
-	release = func() { <-c.slots }
-	if c.perIP == nil {
-		return release, true
+func (c *connLimiter) acquire(remote net.Addr) (func(), bool) {
+	release, ok := c.acquireGlobal()
+	if !ok || c.perIP == nil {
+		return release, ok
 	}
 	var ip net.IP
 	switch a := remote.(type) {
@@ -81,13 +75,37 @@ func (c *connLimiter) acquire(remote net.Addr) (release func(), ok bool) {
 	if c.exempt != nil && c.exempt(addr.Unmap()) {
 		return release, true
 	}
+	free, ok := c.acquirePerIP(addr)
+	if !ok {
+		release()
+		return nil, false
+	}
+	return func() { free(); release() }, true
+}
+
+// acquireGlobal takes one of the max_connections slots, or reports false (counted) when none is free.
+func (c *connLimiter) acquireGlobal() (release func(), ok bool) {
+	select {
+	case c.slots <- struct{}{}:
+		return func() { <-c.slots }, true
+	default:
+		c.rejected.Add(1)
+		return nil, false
+	}
+}
+
+// acquirePerIP counts a connection against the max_connections_per_ip of its client address (IPv6 by /64), with no
+// exemption; it reports false (counted) when that address has too many.
+func (c *connLimiter) acquirePerIP(addr netip.Addr) (release func(), ok bool) {
+	if c.perIP == nil {
+		return func() {}, true
+	}
 	free, ok := c.perIP.Acquire(ratelimit.Key(addr))
 	if !ok {
-		<-c.slots
 		c.rejectedIP.Add(1)
 		return nil, false
 	}
-	return func() { free(); <-c.slots }, true
+	return free, true
 }
 
 type limitConn struct {

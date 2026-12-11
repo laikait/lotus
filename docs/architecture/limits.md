@@ -2,7 +2,8 @@
 
 Three protections against clients that ask for too much, all in memory, all
 bounded, all keyed by the **resolved client address**: the connection's peer,
-or, when that peer is in `trusted_proxies`, the address it reports. IPv6 clients
+or, when that peer is in `trusted_proxies`, the address it reports (on a listener with
+`proxy_protocol`, the address of the PROXY header: see proxy-protocol.md). IPv6 clients
 are counted per **/64**, because a single customer usually has a whole /64 and
 could otherwise use a fresh key for every request.
 
@@ -22,7 +23,9 @@ count is of *open connections*, not of requests. Server-wide only.
 
 Connections from `trusted_proxies` are **not counted**: every client of such a
 proxy arrives from the proxy's address, so counting it would limit all of them
-together. Limit what those clients do with `rate_limit` instead.
+together. Limit what those clients do with `rate_limit` instead. On a listener with
+`proxy_protocol` each connection is counted by the client address of its PROXY header, with no exemption (the
+header is read first; the connection holds a `max_connections` slot meanwhile).
 
 ## Request rate limits
 

@@ -193,6 +193,39 @@ site "a" { route "/" { php "p83" } }`)},
 		{name: "http3 with https is fine", src: cfg(`listen "q" { address "0.0.0.0:443"
  protocol https
  http3 true }`)},
+		{name: "proxy_protocol with sources", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "10.0.2.15", "2001:db8:10::/48", "::ffff:192.0.2.0/120" ] }`)},
+		{name: "proxy_protocol without sources", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true }`), codes: []string{diag.CodeMissingRequired}, hint: "proxy_protocol_from"},
+		{name: "proxy_protocol_from without proxy_protocol", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol_from [ "10.0.2.15" ] }`), codes: []string{diag.CodeInvalidCombination}, hint: "proxy_protocol true"},
+		{name: "proxy_protocol_from with proxy_protocol false", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol false
+ proxy_protocol_from [ "10.0.2.15" ] }`), codes: []string{diag.CodeInvalidCombination}},
+		{name: "proxy_protocol_from everyone", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "0.0.0.0/0" ] }`), codes: []string{diag.CodeInvalidValue}, hint: "load balancers"},
+		{name: "proxy_protocol_from everyone ipv6", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "::/0" ] }`), codes: []string{diag.CodeInvalidValue}},
+		{name: "proxy_protocol_from twice", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "10.0.0.0/8", "10.1.2.3/8" ] }`), codes: []string{diag.CodeInvalidValue}, hint: "remove one"},
+		{name: "proxy_protocol_from zone", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "fe80::1%eth0" ] }`), codes: []string{diag.CodeInvalidValue}},
+		{name: "proxy_protocol_from mapped network wider than ipv4", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "::ffff:0:0/80" ] }`), codes: []string{diag.CodeInvalidValue}, hint: "without a zone"},
+		{name: "proxy_protocol_from link-local", src: cfg(`listen "p" { address "0.0.0.0:443"
+ proxy_protocol true
+ proxy_protocol_from [ "fe80::1" ] }`), codes: []string{diag.CodeInvalidValue}, hint: "link-local"},
+		{name: "proxy_protocol with http3", src: cfg(`listen "p" { address "0.0.0.0:443"
+ protocol https
+ http3 true
+ proxy_protocol true
+ proxy_protocol_from [ "10.0.2.15" ] }`), codes: []string{diag.CodeInvalidCombination}, hint: "another listener"},
 
 		// ---- managed php backends ----
 		{name: "command alone is a backend", src: cfg(`php_backend "p" { command "C:/php/php-cgi.exe"

@@ -3,6 +3,7 @@ package sitefile
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -213,7 +214,7 @@ func TestListenersInTheServerFile(t *testing.T) {
 		}
 	}
 	got, editable, err := st.Server()
-	if err != nil || !editable || len(got.Listeners) != 2 || got.Listeners[1] != sp.Listeners[1] {
+	if err != nil || !editable || len(got.Listeners) != 2 || !reflect.DeepEqual(got.Listeners[1], sp.Listeners[1]) {
 		t.Fatalf("read back: %+v editable=%v %v", got, editable, err)
 	}
 	if names := strings.Join(st.ListenerNames(), ","); names != "http,web,secure" {
@@ -293,5 +294,47 @@ func TestListenerValues(t *testing.T) {
 	}
 	if err := ValidateServer(ServerSpec{Listeners: many}); err == nil {
 		t.Error("too many listeners were accepted")
+	}
+}
+
+func TestListenerWithProxyProtocol(t *testing.T) {
+	st, _ := newStore(t)
+	sp := ServerSpec{Listeners: []ListenerSpec{
+		{Name: "edge", Address: "0.0.0.0:8081", ProxyProtocol: true, ProxyFrom: []string{" 10.0.2.15 ", "2001:db8:10::/48", ""}},
+	}}
+	if _, err := st.SaveServer(sp); err != nil {
+		var inv *InvalidError
+		if errors.As(err, &inv) {
+			t.Fatalf("%v %+v", err, inv.Diagnostics)
+		}
+		t.Fatal(err)
+	}
+	text := string(st.Read(ServerFile))
+	want := "listen \"edge\" {\n    address \"0.0.0.0:8081\"\n    proxy_protocol true\n    proxy_protocol_from [ \"10.0.2.15\", \"2001:db8:10::/48\" ]\n}"
+	if !strings.Contains(text, want) {
+		t.Errorf("missing %q in\n%s", want, text)
+	}
+	got, _, err := st.Server()
+	if err != nil || !reflect.DeepEqual(got.Listeners[0].ProxyFrom, []string{"10.0.2.15", "2001:db8:10::/48"}) {
+		t.Errorf("read back: %+v %v", got, err)
+	}
+	// Turned off, the list goes too.
+	n := NormalizeServer(ServerSpec{Listeners: []ListenerSpec{{Name: "a", Address: "0.0.0.0:80", ProxyFrom: []string{"10.0.0.1"}}}})
+	if n.Listeners[0].ProxyFrom != nil {
+		t.Error("the list stayed without the PROXY protocol")
+	}
+	for name, l := range map[string]ListenerSpec{
+		"no addresses":   {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true},
+		"everyone":       {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true, ProxyFrom: []string{"0.0.0.0/0"}},
+		"everyone ipv6":  {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true, ProxyFrom: []string{"::/0"}},
+		"not an address": {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true, ProxyFrom: []string{"lb.example.com"}},
+		"a quote":        {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true, ProxyFrom: []string{`10.0.0.1"`}},
+		"twice":          {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true, ProxyFrom: []string{"10.0.0.1", "10.0.0.1/32"}},
+		"a zone":         {Name: "a", Address: "0.0.0.0:80", ProxyProtocol: true, ProxyFrom: []string{"fe80::1%eth0"}},
+		"with http3":     {Name: "a", Address: "0.0.0.0:443", HTTPS: true, HTTP3: true, ProxyProtocol: true, ProxyFrom: []string{"10.0.0.1"}},
+	} {
+		if err := ValidateServer(NormalizeServer(ServerSpec{Listeners: []ListenerSpec{l}})); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }

@@ -68,6 +68,13 @@ func (s *Server) reloadLocked(cfg *model.Config) error {
 		g.closeNow()
 		return fmt.Errorf("reload failed, the running configuration was kept: %w", err)
 	}
+	// A PROXY protocol listener that the reload replaces stops now, before the new configuration is published: a
+	// header still on its way was checked against the old allow list and must not reach the new routes.
+	for _, r := range change.retire {
+		if _, ok := r.ln.(*proxyListener); ok {
+			r.stopAccepting(false)
+		}
+	}
 	s.publish(g)
 	old.retire()
 	s.commitListeners(change)

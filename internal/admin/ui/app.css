@@ -52,6 +52,7 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; }
 .form { margin-top: 20px; }
 .form h2 { margin-top: 0; }
 select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+textarea:not(.editor) { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; resize: vertical; }
 .check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .check input { width: auto; }
 .muted { color: var(--muted); font-weight: 400; font-size: .85rem; }

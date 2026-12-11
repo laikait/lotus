@@ -174,7 +174,7 @@ func buildDefault() *Registry {
 			Name: "trusted_proxies", Card: Single, Args: []Arg{{Name: "networks", Type: List(CIDR(), 1)}},
 			TenantForbidden: true,
 			Since:           since, Default: "none",
-			Description: "Networks whose X-Forwarded-For / Forwarded headers and PROXY protocol headers are believed when working out the client IP.",
+			Description: "Networks whose X-Forwarded-For / Forwarded headers are believed when working out the client IP. PROXY protocol headers are set per listener (proxy_protocol_from), not here.",
 			Security:    "Listing a network that clients can reach lets them fake their IP address and bypass IP allow-lists and rate limits. List only your own load balancers.",
 		},
 		limits,
@@ -262,6 +262,12 @@ func buildDefault() *Registry {
 		scalar("http3", "enabled", Bool(), "false",
 			"Also serve HTTP/3 over UDP on the same port number and advertise it with Alt-Svc. Requires protocol https.",
 			"Needs the UDP port open in the firewall. QUIC has its own limits and tuning needs (see operations docs)."),
+		scalar("proxy_protocol", "enabled", Bool(), "false",
+			"Every connection must start with a PROXY protocol header (version 1 or 2), as HAProxy (send-proxy, send-proxy-v2), an AWS Network Load Balancer or Cloudflare Spectrum send it; the client address and port come from the header. Needs proxy_protocol_from. A connection without a valid header within 3 seconds is closed. Not with http3.",
+			"Only the load balancers in proxy_protocol_from may connect; anyone else is refused. With the header, Forwarded and X-Forwarded-For are not read on this listener, whatever trusted_proxies says."),
+		scalar("proxy_protocol_from", "networks", List(CIDR(), 1), "none",
+			"Addresses or networks of the load balancers that connect to this listener with a PROXY protocol header. Connections from anywhere else are closed before anything is read.",
+			"A load balancer in this list can claim any client address. List only addresses that your own load balancers alone use: never a network that clients can reach, nor a provider's shared ranges (other customers of the same service connect from them too). 0.0.0.0/0 and ::/0 are refused."),
 	).Required = []string{"address"}
 
 	// ---- limits ----
@@ -913,6 +919,7 @@ func validateAdmin(d *ast.Directive, rep Reporter) {
 }
 
 func validateListen(d *ast.Directive, rep Reporter) {
+	validateProxyProtocol(d, rep)
 	h3 := child(d, "http3")
 	if h3 == nil || len(h3.Args) != 1 {
 		return
@@ -935,6 +942,92 @@ func validateListen(d *ast.Directive, rep Reporter) {
 			"HTTP/3 always uses TLS; add `protocol https` to this listener")
 	}
 }
+
+// validateProxyProtocol checks proxy_protocol and proxy_protocol_from together: the list is needed when the header is
+// on and not allowed when it is off, it may not let everyone in, and the header can't go with http3 (QUIC over UDP
+// would reach the same sites without passing the check of the load balancer's address).
+func validateProxyProtocol(d *ast.Directive, rep Reporter) {
+	on := false
+	pp := child(d, "proxy_protocol")
+	if pp != nil && len(pp.Args) == 1 {
+		if b, ok := pp.Args[0].(*ast.Bool); ok {
+			on = b.Value
+		}
+	}
+	from := child(d, "proxy_protocol_from")
+	switch {
+	case on && from == nil:
+		rep.Error(pp.Pos, diag.CodeMissingRequired, "proxy_protocol needs proxy_protocol_from",
+			`list the load balancers that may connect, e.g. proxy_protocol_from [ "10.0.0.5" ]`)
+	case !on && from != nil:
+		rep.Error(from.Pos, diag.CodeInvalidCombination, "proxy_protocol_from without proxy_protocol true",
+			"add `proxy_protocol true`, or remove the list")
+	}
+	if from != nil && len(from.Args) == 1 {
+		if l, ok := from.Args[0].(*ast.List); ok {
+			seen := map[netip.Prefix]bool{}
+			for _, it := range l.Items {
+				s, _ := plainString(it)
+				if CIDR().Check(it) != nil {
+					continue // the type check reports it
+				}
+				p, ok := proxyFromPrefix(s)
+				if !ok {
+					rep.Error(it.Position(), diag.CodeInvalidValue, fmt.Sprintf("%q can't be matched against a connection's address", s),
+						"give a plain IPv4 or IPv6 address or network, without a zone and not IPv6 link-local (fe80::/10)")
+					continue
+				}
+				switch {
+				case p.Bits() == 0:
+					rep.Error(it.Position(), diag.CodeInvalidValue, fmt.Sprintf("%q lets every address send a PROXY header", s),
+						"list only your load balancers' addresses or networks")
+				case seen[p]:
+					rep.Error(it.Position(), diag.CodeInvalidValue, fmt.Sprintf("%q is listed twice", s), "remove one of them")
+				}
+				seen[p] = true
+			}
+		}
+	}
+	if on {
+		if h3 := child(d, "http3"); h3 != nil && len(h3.Args) == 1 {
+			if b, ok := h3.Args[0].(*ast.Bool); ok && b.Value {
+				rep.Error(h3.Pos, diag.CodeInvalidCombination, "http3 can't be used with proxy_protocol",
+					"HTTP/3 (QUIC over UDP) carries no PROXY header; serve it on another listener")
+			}
+		}
+	}
+}
+
+// proxyFromPrefix reads one entry of proxy_protocol_from the way the compiler does: an address or a network, in IPv4
+// form when it is an IPv4-mapped IPv6 one, masked. A zone, a mapped network that is not wholly IPv4 and an IPv6
+// link-local address are refused (a link-local peer carries its interface as a zone, which no entry can match).
+func proxyFromPrefix(s string) (netip.Prefix, bool) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		a, err := netip.ParseAddr(s)
+		if err != nil || a.Zone() != "" {
+			return netip.Prefix{}, false
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	a := p.Addr()
+	if a.Zone() != "" {
+		return netip.Prefix{}, false
+	}
+	if a.Is4In6() {
+		if p.Bits() < 96 {
+			return netip.Prefix{}, false
+		}
+		p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+	}
+	if p.Addr().Is6() && p.Bits() >= 10 && netip.MustParsePrefix("fe80::/10").Contains(p.Addr()) {
+		return netip.Prefix{}, false
+	}
+	return p.Masked(), true
+}
+
+// ProxyFromPrefix is proxyFromPrefix for the compiler.
+func ProxyFromPrefix(s string) (netip.Prefix, bool) { return proxyFromPrefix(s) }
 
 // validateSite checks a site as a whole: its routes, and that manual TLS has
 // a certificate and key (and that they are not given for other TLS modes).

@@ -233,7 +233,7 @@
       <button id="lis-add" class="btn" type="button">Add listener</button>
     </div>
     <table class="table">
-      <thead><tr><th>Name</th><th>Address</th><th>Secure</th><th>HTTP/3</th><th>Sites</th><th>Made</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Address</th><th>Secure</th><th>HTTP/3</th><th>PROXY header</th><th>Sites</th><th>Made</th><th>Actions</th></tr></thead>
       <tbody id="lis-rows"></tbody>
     </table>
     <p class="hint">A listener is a place where the server accepts connections. A change is applied at once, without a restart: a new listener starts answering, a removed one lets the requests that are running finish. A site that has no listeners chosen is on every listener. The admin and metrics addresses are set in the configuration file and need a restart.</p>
@@ -259,6 +259,12 @@
       </div>
       <label class="check"><input id="li-https" type="checkbox"> Secure (HTTPS) <span class="muted">(sites on it need a certificate: TLS manual or automatic)</span></label>
       <label class="check" id="li-http3-wrap"><input id="li-http3" type="checkbox"> Also serve HTTP/3 <span class="muted">(UDP on the same port number)</span></label>
+      <label class="check"><input id="li-proxy" type="checkbox"> Behind a load balancer that sends the PROXY protocol <span class="muted">(HAProxy send-proxy, AWS Network Load Balancer, Cloudflare Spectrum)</span></label>
+      <div id="li-proxy-wrap" hidden>
+        <label for="li-proxy-from">Load balancer addresses <span class="muted">(one per line or comma-separated; addresses or networks such as 10.0.2.15 or 10.0.2.0/24)</span></label>
+        <textarea id="li-proxy-from" rows="3" spellcheck="false" autocapitalize="off" placeholder="10.0.2.15"></textarea>
+        <p class="hint">Only these addresses may connect, and every connection must start with the PROXY header: the client address is taken from it. Turn this on at the same time as on the load balancer: until both agree, connections fail. Not with HTTP/3.</p>
+      </div>
       <p class="hint" id="li-hint">Ports below 1024 need the right to open them: the Windows service has it, on Linux the service unit grants it.</p>
       <div id="lis-errors" class="error" role="alert" hidden></div>
       <div class="actions">

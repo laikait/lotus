@@ -133,6 +133,8 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`provider`](provider.md) | cloudflare sets the record through the Cloudflare API. | `dns` |
 | [`proxy`](proxy.md) | Sends matching requests to the named upstream (a reverse proxy). | `match`, `route` |
 | [`proxy_host`](proxy_host.md) | Which Host header the upstream gets: client keeps the one the client sent (and the application sees its own public name); upstream uses the backend's own address. | `route` |
+| [`proxy_protocol`](proxy_protocol.md) | Every connection must start with a PROXY protocol header (version 1 or 2), as HAProxy (send-proxy, send-proxy-v2), an AWS Network Load Balancer or Cloudflare Spectrum send it; the client address and port come from the header. | `listen` |
+| [`proxy_protocol_from`](proxy_protocol_from.md) | Addresses or networks of the load balancers that connect to this listener with a PROXY protocol header. | `listen` |
 | [`proxy_set_header`](proxy_set_header.md) | Sets a header on the request sent to the upstream. | `route` |
 | [`query`](query.md) | Tests a query-string parameter. | `match` |
 | [`rate_limit`](rate_limit.md) | Limits how many requests a client may make. | `route`, `site` |
@@ -163,7 +165,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`tls_client_key`](tls_client_key.md) | Private key for tls_client_cert. | `upstream` |
 | [`tls_server_name`](tls_server_name.md) | Name to expect in the backend's certificate and to send as SNI. | `upstream` |
 | [`tls_verify`](tls_verify.md) | Check the certificate of https backends against the trusted authorities and the backend's name. | `upstream` |
-| [`trusted_proxies`](trusted_proxies.md) | Networks whose X-Forwarded-For / Forwarded headers and PROXY protocol headers are believed when working out the client IP. | `server` |
+| [`trusted_proxies`](trusted_proxies.md) | Networks whose X-Forwarded-For / Forwarded headers are believed when working out the client IP. | `server` |
 | [`try_files`](try_files.md) | Tries each candidate as a file or directory in the site root. | `match`, `route` |
 | [`ttl`](ttl.md) | How long a response stays fresh when the backend gives no lifetime of its own (no max-age, s-maxage or Expires). | `route_cache` |
 | [`types`](types.md) | The media types that are compressed: exact ("application/json") or a whole family ("text/*"). | `compression` |

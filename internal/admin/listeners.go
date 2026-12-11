@@ -16,6 +16,9 @@ type listenerView struct {
 	Address string `json:"address"`
 	HTTPS   bool   `json:"https"`
 	HTTP3   bool   `json:"http3"`
+	// ProxyProtocol and ProxyFrom: the listener takes a PROXY protocol header from these load balancers.
+	ProxyProtocol bool     `json:"proxy_protocol"`
+	ProxyFrom     []string `json:"proxy_protocol_from,omitempty"`
 	// Source is "managed" (made on this page), "https" (made by the HTTPS wizard) or "config" (written by hand).
 	Source string `json:"source"`
 }
@@ -41,7 +44,15 @@ func (s *Server) listenerList(w http.ResponseWriter, r *http.Request, _ *session
 	running, _, _, valid := s.opts.Sites.Running()
 	out := []listenerView{}
 	for _, l := range running {
-		out = append(out, listenerView{Name: l.Name, Address: l.Address, HTTPS: l.HTTPS, HTTP3: l.HTTP3, Source: listenerSource(sp, l.Name)})
+		v := listenerView{Name: l.Name, Address: l.Address, HTTPS: l.HTTPS, HTTP3: l.HTTP3, ProxyProtocol: l.ProxyProtocol, Source: listenerSource(sp, l.Name)}
+		for _, p := range l.ProxyFrom {
+			if p.IsSingleIP() {
+				v.ProxyFrom = append(v.ProxyFrom, p.Addr().String())
+			} else {
+				v.ProxyFrom = append(v.ProxyFrom, p.String())
+			}
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"listeners": out, "editable": editable, "files_valid": valid})
 }

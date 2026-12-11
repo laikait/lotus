@@ -66,6 +66,8 @@ address) is ever a label, so a client can't make the number of series grow.
 | `lotus_requests_dropped_total` | counter | | requests rejected by the HTTP server before routing (malformed, too large, too slow) |
 | `lotus_connections_active` / `_limit` | gauge | | open connections (TCP and QUIC) against `max_connections` |
 | `lotus_connections_rejected_total` | counter | `limit` | connections closed at once: `max_connections` or `max_connections_per_ip` |
+| `lotus_proxy_protocol_pending` | gauge | | connections to a `proxy_protocol` listener whose header is being read |
+| `lotus_proxy_protocol_rejected_total` | counter | `reason` | connections to a `proxy_protocol` listener closed before their header was accepted: `untrusted_peer`, `invalid_header`, `timeout`, `pending_limit` |
 | `lotus_upstream_backend_healthy` | gauge | `upstream`, `backend` | 1 if the backend takes requests |
 | `lotus_upstream_backend_active_requests` | gauge | `upstream`, `backend` | requests in progress |
 | `lotus_upstream_backend_requests_total`, `_failures_total` | counter | `upstream`, `backend` | requests sent (retries included) and those that failed |

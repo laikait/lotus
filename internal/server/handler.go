@@ -71,12 +71,6 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := &recorder{ResponseWriter: w}
 	stats := &h.srv.stats.unrouted // replaced by the site's counters once it is known
-	// A certificate authority validating a name by HTTP-01. It is answered
-	// before anything else (no site, limit or log line involved).
-	if h.srv.handleACMEChallenge(w, r) {
-		return
-	}
-
 	// The whole request uses the configuration that is current now, even if a
 	// reload happens while it runs. The generation is released at the end.
 	gen := h.srv.acquire()
@@ -85,14 +79,31 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer gen.release()
+	if !gen.admits(r.Context(), h.listener) {
+		// A reload changed this listener's PROXY protocol settings since the connection arrived: its load balancer
+		// is no longer allowed, or a direct connection reached a listener that now expects PROXY headers. Checked
+		// against the generation this request uses, so no later reload can bring the old trust back.
+		panic(http.ErrAbortHandler)
+	}
+	// A certificate authority validating a name by HTTP-01. It is answered
+	// before anything else (no site, limit or log line involved).
+	if h.srv.handleACMEChallenge(w, r) {
+		return
+	}
 	table := gen.tables[h.listener]
 	access := gen.fallback
 
 	// The client address is the connection's peer, or, when that peer is a
 	// trusted proxy, the address it reports in Forwarded / X-Forwarded-For.
-	// Access logs, match conditions and {remote_ip} all use this one value.
+	// On a listener with proxy_protocol the PROXY header named the client
+	// (it is the connection's address now) and the forwarding headers are not
+	// read. Access logs, match conditions and {remote_ip} all use this one value.
 	client, _ := netip.ParseAddr(remoteIP(r))
-	client = gen.clients.Resolve(client, r.Header)
+	if !h.bl.conf.ProxyProtocol {
+		client = gen.clients.Resolve(client, r.Header)
+	} else {
+		client = client.Unmap().WithZone("")
+	}
 	clientStr := addrString(client, r)
 	defer func() {
 		stats.observe(r.ProtoMajor, rec.statusCode(), rec.bytes, time.Since(start))

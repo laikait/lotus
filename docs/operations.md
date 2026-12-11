@@ -56,7 +56,7 @@ Back up these, together:
 
 - The service runs as `lotus`, not root (the packages and the unit do this); ports below 1024 work through a capability.
 - Give the service write access only to what it needs (`ReadWritePaths=` in the unit).
-- Put your own load balancers in `trusted_proxies`, so the client address is right for logs, rate limits and `match client_ip`.
+- Put your own load balancers in `trusted_proxies`, so the client address is right for logs, rate limits and `match client_ip`. A TCP load balancer (HAProxy `mode tcp`, AWS Network Load Balancer, Cloudflare Spectrum) sends the client address in a PROXY protocol header instead: turn on `proxy_protocol` on that listener with the balancer's addresses in `proxy_protocol_from` ([architecture/proxy-protocol.md](architecture/proxy-protocol.md)).
 - Set `limits` (connections per address, request body size) and `rate_limit` on login routes. See [architecture/limits.md](architecture/limits.md).
 - Keep the metrics and admin listeners off the public network.
 - Keep LOTUS and PHP updated ([upgrade.md](upgrade.md)); read [SECURITY.md](../SECURITY.md) for reporting a problem.
