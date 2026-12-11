@@ -62,7 +62,11 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`certificate`](certificate.md) | PEM certificate chain for the admin listener. | `admin`, `site` |
 | [`certificate_key`](certificate_key.md) | PEM private key for the admin listener. | `admin`, `site` |
 | [`challenges`](challenges.md) | Which validations LOTUS offers the CA. | `acme` |
+| [`client_allow_fingerprints`](client_allow_fingerprints.md) | Accept only these client certificates: the SHA-256 fingerprints (64 hex digits, colons allowed) of the DER certificate. | `site` |
+| [`client_auth`](client_auth.md) | Asks https clients for a certificate (mutual TLS). | `site` |
+| [`client_ca`](client_ca.md) | PEM files with the certificate authorities whose client certificates are accepted (needed when client_auth is optional or required). | `site` |
 | [`client_ip`](client_ip.md) | True if the client IP is in one of the networks (with !~: if it is in none of them). | `match` |
+| [`client_verify_depth`](client_verify_depth.md) | The most intermediate certificates allowed between a client certificate and a client_ca authority. | `site` |
 | [`command`](command.md) | Program for the exec provider. | `dns`, `php_backend` |
 | [`compression`](compression.md) | Compresses responses (Brotli, Zstandard, gzip) for clients that accept it. | `server`, `site` |
 | [`connect_timeout`](connect_timeout.md) | Time allowed to connect to a backend (and finish its TLS handshake). | `upstream` |

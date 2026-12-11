@@ -405,6 +405,28 @@ func buildDefault() *Registry {
 		"PEM private key file that belongs to certificate.",
 		"The key must be readable only by the user that starts LOTUS (before it drops privileges). Anyone who can read it can impersonate the site.")
 	certificateKey.TenantForbidden = true
+	clientAuth := scalar("client_auth", "mode", Enum("off", "optional", "required"), "off",
+		"Asks https clients for a certificate (mutual TLS). required refuses a connection without a certificate that a client_ca authority signed; optional lets clients without one in, anonymously, but refuses a wrong one. PHP scripts read the result in SSL_CLIENT_VERIFY (SUCCESS or NONE) and, for a verified client, SSL_CLIENT_S_DN, SSL_CLIENT_I_DN, SSL_CLIENT_M_SERIAL and SSL_CLIENT_FINGERPRINT.",
+		"The check is made when the connection opens and again for every request, against the configuration current at that moment. A site that uses it must be on https listeners only, without HTTP/3. Responses of PHP and proxy sites are not cached while it is on.")
+	clientAuth.TenantForbidden = true
+	clientCA := &Directive{
+		Name: "client_ca", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "paths", Type: List(String(), 1)}},
+		Since: since, Default: "none",
+		Description: "PEM files with the certificate authorities whose client certificates are accepted (needed when client_auth is optional or required). Only these are trusted; the system's authorities are not.",
+		Security:    "Whoever holds a key of one of these authorities can sign a certificate that this site accepts. Keep to the authority that issues your clients' certificates. Read at start and on reload.",
+	}
+	clientDepth := scalar("client_verify_depth", "count", Int(0, 10), "no limit",
+		"The most intermediate certificates allowed between a client certificate and a client_ca authority. 0 accepts only certificates the authority signed itself.",
+		"A deep chain is a longer path an attacker with a sub-authority can use; set the smallest number that fits your issuing setup.")
+	clientDepth.TenantForbidden = true
+	clientFP := &Directive{
+		Name: "client_allow_fingerprints", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "sha256", Type: List(String(), 1)}},
+		Since: since, Default: "any certificate the authority signed",
+		Description: "Accept only these client certificates: the SHA-256 fingerprints (64 hex digits, colons allowed) of the DER certificate. Applies on top of client_ca.",
+		Security:    "A certificate that is replaced (renewed) has a new fingerprint and is refused until the list is updated.",
+	}
 	symlinks := scalar("symlinks", "policy", Enum("follow", "owner_match", "deny"), "owner_match",
 		"How symbolic links below the document root are treated: deny refuses them, owner_match follows a link only if the link and its target have the same owner, follow allows them. A link that leads outside the document root is always refused, and so is every absolute link, even one that points back inside; use relative links.",
 		"On shared hosts keep owner_match or deny so one tenant can not link to another tenant's files.")
@@ -464,6 +486,7 @@ func buildDefault() *Registry {
 	r.Define(CtxSite,
 		listeners, aliases, siteTLS, certificate, certificateKey, symlinks, dotfiles, root, index, route, logs, &siteLimits, secHeaders, &siteCompression,
 		errorPage, htOn, htAllow, htUnsupported, htRecheck, htAuthFailures, htAuthLockout, rateLimit,
+		clientAuth, clientCA, clientDepth, clientFP,
 	)
 
 	// ---- compression ----

@@ -473,6 +473,13 @@ func (s *Server) newSite(g *generation, site *model.Site) (*siteRuntime, error) 
 		rt.ht.audit, rt.ht.site = s.audit, site.Name
 	}
 
+	if site.ClientAuth != nil {
+		p, err := newClientAuthPolicy(site.ClientAuth)
+		if err != nil {
+			return nil, fmt.Errorf("site %q: %w", site.Name, err)
+		}
+		rt.clientAuth = p
+	}
 	if site.TLS == model.TLSManual {
 		cert, err := loadCertificate(site, s.log, s.opts.Now())
 		if err != nil {

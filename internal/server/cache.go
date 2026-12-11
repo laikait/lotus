@@ -56,7 +56,8 @@ func cacheOptions(rc *model.RouteCache) cache.Options {
 // the rewritten request the backend gets, so that the same URL always finds the
 // same entry.
 func (rt *siteRuntime) cacheFor(route *model.Route, orig *http.Request, scheme string) *cacheCall {
-	if route == nil || route.Cache == nil {
+	if route == nil || route.Cache == nil || rt.clientAuth != nil {
+		// A site with client certificates is never cached: the key has no client in it.
 		return nil
 	}
 	store := rt.caches[route.Cache.Zone]

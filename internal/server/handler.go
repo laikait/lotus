@@ -41,6 +41,7 @@ type siteRuntime struct {
 	upstreams    map[string]*proxy.Upstream // reverse proxy upstreams of this configuration, by name
 	caches       map[string]*cache.Store    // response cache zones, by name
 	compress     *compress.Config           // on-the-fly compression; nil when the site doesn't compress
+	clientAuth   *clientAuthPolicy          // mutual TLS; nil when the site doesn't ask for client certificates
 
 	// .htaccess support; ht is nil when the site doesn't read .htaccess files.
 	rate          *rateLimit                  // limit on all requests of the site
@@ -156,6 +157,20 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	access = site.access
 	stats = site.stats
+
+	if site.clientAuth != nil {
+		stripClientCertHeaders(r.Header)
+		var handshakeSite *siteRuntime
+		if r.TLS != nil {
+			sni, _ := vhost.NormalizeHost(r.TLS.ServerName) // no SNI: the listener's default site
+			handshakeSite, _, _ = table.Lookup(sni)
+		}
+		nr, ok := h.admitClientAuth(rec, r, site, handshakeSite, client)
+		if !ok {
+			return
+		}
+		r = nr
+	}
 
 	// With TLS, the Host header must select the same site as the name the
 	// client asked for in the handshake. Otherwise a connection opened (or,

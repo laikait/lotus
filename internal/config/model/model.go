@@ -374,6 +374,22 @@ type Site struct {
 	RateLimit *RateLimit `json:"rate_limit,omitempty"`
 	// Compression is the effective compression of the site; nil means off.
 	Compression *Compression `json:"compression,omitempty"`
+	// ClientAuth asks https clients for a certificate; nil means off.
+	ClientAuth *ClientAuth `json:"client_auth,omitempty"`
+}
+
+// What a site does about client certificates.
+const (
+	ClientAuthOptional = "optional"
+	ClientAuthRequired = "required"
+)
+
+// ClientAuth is a site's mutual TLS policy.
+type ClientAuth struct {
+	Mode         string   `json:"mode"`                   // ClientAuthOptional or ClientAuthRequired
+	CAFiles      []string `json:"ca_files"`               // PEM files of the accepted authorities
+	VerifyDepth  int      `json:"verify_depth"`           // intermediates allowed; -1 = no limit
+	Fingerprints []string `json:"fingerprints,omitempty"` // allowed SHA-256 fingerprints of the leaf, lowercase hex
 }
 
 // RateLimit is a token-bucket limit on requests.

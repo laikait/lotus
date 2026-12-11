@@ -400,6 +400,19 @@ func phpParams(e phpEnv) []fastcgi.Param {
 	if _, port, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		p = append(p, fastcgi.Param{Name: "REMOTE_PORT", Value: port})
 	}
+	if id, on := clientAuthOf(r); on {
+		// Set by the server from the verified certificate, never from the request.
+		if id == nil {
+			p = append(p, fastcgi.Param{Name: "SSL_CLIENT_VERIFY", Value: "NONE"})
+		} else {
+			p = append(p,
+				fastcgi.Param{Name: "SSL_CLIENT_VERIFY", Value: "SUCCESS"},
+				fastcgi.Param{Name: "SSL_CLIENT_S_DN", Value: id.subject},
+				fastcgi.Param{Name: "SSL_CLIENT_I_DN", Value: id.issuer},
+				fastcgi.Param{Name: "SSL_CLIENT_M_SERIAL", Value: id.serial},
+				fastcgi.Param{Name: "SSL_CLIENT_FINGERPRINT", Value: id.fingerprint})
+		}
+	}
 	if la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
 		if h, port, err := net.SplitHostPort(la.String()); err == nil {
 			p = append(p, fastcgi.Param{Name: "SERVER_ADDR", Value: h}, fastcgi.Param{Name: "SERVER_PORT", Value: port})
@@ -469,7 +482,7 @@ func phpParams(e phpEnv) []fastcgi.Param {
 // to the protocol. Settings have their own, checked path (php_value).
 func reservedParam(name string) bool {
 	n := strings.ToUpper(name)
-	return n == "PHP_VALUE" || n == "PHP_ADMIN_VALUE" || strings.HasPrefix(n, "FCGI_")
+	return n == "PHP_VALUE" || n == "PHP_ADMIN_VALUE" || strings.HasPrefix(n, "FCGI_") || strings.HasPrefix(n, "SSL_CLIENT_")
 }
 
 // phpSettings builds the PHP_VALUE parameter for php_value / php_flag lines.

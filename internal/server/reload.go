@@ -54,18 +54,27 @@ func (s *Server) reloadLocked(cfg *model.Config) error {
 		cfg = keepFixed(old.cfg, cfg)
 	}
 
+	// A manager made by this reload is undone if the reload fails, so a refused configuration leaves no trace.
+	madeACME := false
 	if s.acmeManager() == nil {
 		if err := s.setupACME(cfg); err != nil {
 			return fmt.Errorf("reload failed, the running configuration was kept: %w", err)
 		}
+		madeACME = s.acmeManager() != nil
 	}
 	g, err := s.buildGeneration(cfg)
 	if err != nil {
+		if madeACME {
+			s.closeACME()
+		}
 		return fmt.Errorf("reload failed, the running configuration was kept: %w", err)
 	}
 	change, err := s.prepareListeners(cfg)
 	if err != nil {
 		g.closeNow()
+		if madeACME {
+			s.closeACME()
+		}
 		return fmt.Errorf("reload failed, the running configuration was kept: %w", err)
 	}
 	// A PROXY protocol listener that the reload replaces stops now, before the new configuration is published: a

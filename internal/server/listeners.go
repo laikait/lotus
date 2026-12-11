@@ -51,7 +51,7 @@ func (s *Server) newBoundListener(cfg *model.Config, l model.Listener) *boundLis
 	if l.HTTPS {
 		srv.TLSConfig = newTLSConfig(cfg.TLS.MinVersion, func() *vhost.Table[*siteRuntime] {
 			return s.gen.Load().tables[name]
-		}, s.acmeManager)
+		}, s.acmeManager, s.audit, name)
 	}
 	bl := &boundListener{conf: l, srv: srv, https: l.HTTPS}
 	lh.bl = bl

@@ -764,6 +764,9 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 	c.sitePos = append(c.sitePos, arg(d, 0).Position())
 	c.hosts = append(c.hosts, claim{key: s.Name, owner: s.Name, idx: idx, pos: arg(d, 0).Position()})
 	sawListeners := false
+	var clientCAs, clientFPs []string
+	clientDepth := -1
+	var clientAuthPos, clientFPPos diag.Pos
 	var ht *model.HTAccess
 	htOn := false
 	for _, st := range body(d) {
@@ -812,6 +815,23 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 			s.Certificate = c.path(str(arg(r, 0)))
 		case "certificate_key":
 			s.CertificateKey = c.path(str(arg(r, 0)))
+		case "client_auth":
+			if m := str(arg(r, 0)); m != "off" {
+				if s.ClientAuth == nil {
+					s.ClientAuth = &model.ClientAuth{VerifyDepth: -1}
+				}
+				s.ClientAuth.Mode = m
+				clientAuthPos = r.Position()
+			}
+		case "client_ca":
+			for _, f := range strs(arg(r, 0)) {
+				clientCAs = append(clientCAs, c.path(f))
+			}
+		case "client_verify_depth":
+			clientDepth = int(integer(arg(r, 0)))
+		case "client_allow_fingerprints":
+			clientFPs = strs(arg(r, 0))
+			clientFPPos = r.Position()
 		case "symlinks":
 			s.Symlinks = str(arg(r, 0))
 		case "dotfiles":
@@ -839,6 +859,13 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 		for _, l := range cfg.Listeners {
 			s.Listeners = append(s.Listeners, l.Name)
 		}
+	}
+	if s.ClientAuth != nil {
+		c.finishClientAuth(cfg, &s, clientCAs, clientFPs, clientDepth, clientAuthPos, clientFPPos)
+	} else if len(clientCAs) > 0 || len(clientFPs) > 0 || clientDepth >= 0 {
+		c.diags.ErrorHint(arg(d, 0).Position(), diag.CodeInvalidValue,
+			fmt.Sprintf("site %q sets client_ca, client_verify_depth or client_allow_fingerprints but client_auth is off", s.Name),
+			"add `client_auth required` (or `optional`), or remove those lines")
 	}
 	if s.TLS == "" {
 		s.TLS = model.TLSOff
@@ -1208,4 +1235,55 @@ func samePath(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// finishClientAuth completes and checks a site's mutual TLS policy. A policy
+// that would silently not protect the site is an error: no authority, a
+// listener that carries no TLS (or HTTP/3, which does not check client
+// certificates yet), a fingerprint that can never match.
+func (c *compiler) finishClientAuth(cfg *model.Config, s *model.Site, cas, fps []string, depth int, pos, fpPos diag.Pos) {
+	ca := s.ClientAuth
+	ca.CAFiles, ca.VerifyDepth = cas, depth
+	if len(cas) == 0 {
+		c.diags.ErrorHint(pos, diag.CodeMissingRequired,
+			fmt.Sprintf("site %q has client_auth %s but no client_ca", s.Name, ca.Mode),
+			"add `client_ca [ \"/path/to/ca.pem\" ]`: the authorities whose client certificates are accepted")
+	}
+	for _, f := range fps {
+		h := strings.ToLower(strings.ReplaceAll(f, ":", ""))
+		ok := len(h) == 64
+		for _, r := range h {
+			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+				ok = false
+			}
+		}
+		if !ok {
+			c.diags.ErrorHint(fpPos, diag.CodeInvalidValue,
+				fmt.Sprintf("site %q: %q is not a SHA-256 fingerprint", s.Name, f),
+				"give 64 hexadecimal digits, colons allowed: `openssl x509 -in client.pem -noout -fingerprint -sha256`")
+			continue
+		}
+		ca.Fingerprints = append(ca.Fingerprints, h)
+	}
+	if s.TLS == model.TLSOff {
+		c.diags.ErrorHint(pos, diag.CodeTLSOffOnHTTPS,
+			fmt.Sprintf("site %q has client_auth %s but tls off", s.Name, ca.Mode),
+			"client certificates need TLS: use `tls manual` or `tls automatic`")
+	}
+	for _, ln := range s.Listeners {
+		for _, l := range cfg.Listeners {
+			if l.Name != ln {
+				continue
+			}
+			if !l.HTTPS {
+				c.diags.ErrorHint(pos, diag.CodeInvalidValue,
+					fmt.Sprintf("site %q has client_auth %s but is attached to the plain-HTTP listener %q", s.Name, ca.Mode, ln),
+					"a site that asks for client certificates must be on https listeners only: list them with `listeners [ ... ]`")
+			} else if l.HTTP3 {
+				c.diags.ErrorHint(pos, diag.CodeInvalidValue,
+					fmt.Sprintf("site %q has client_auth %s but is attached to listener %q, which serves HTTP/3", s.Name, ca.Mode, ln),
+					"HTTP/3 does not check client certificates yet: attach the site to an https listener without `http3 true`")
+			}
+		}
+	}
 }

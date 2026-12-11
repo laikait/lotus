@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/laikait/lotus/internal/acme"
+	"github.com/laikait/lotus/internal/audit"
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/vhost"
 )
@@ -72,29 +73,68 @@ func tlsVersion(v string) uint16 {
 // them). It answers TLS-ALPN-01 validations, and supplies the certificate of
 // sites with `tls automatic`. A certificate is never obtained during a
 // handshake, and only names of configured sites are ever looked up.
-func newTLSConfig(minVersion string, table func() *vhost.Table[*siteRuntime], acmeMgr func() *acme.Manager) *tls.Config {
+func newTLSConfig(minVersion string, table func() *vhost.Table[*siteRuntime], acmeMgr func() *acme.Manager,
+	aud *audit.Log, listener string) *tls.Config {
+	getCert := certificateLookup(table, acmeMgr)
 	return &tls.Config{
 		MinVersion: tlsVersion(minVersion),
 		// The validation protocol must be negotiable; HTTP/2 and HTTP/1.1 are
 		// added by net/http.
 		NextProtos: []string{acme.ALPNProtocol},
-		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			mgr := acmeMgr()
-			if mgr != nil && acme.IsChallenge(hello) {
-				return mgr.GetCertificate(hello)
+		// A site with client_auth gets a configuration of its own for the
+		// connection, one that asks for (and checks) a client certificate. The
+		// others, and every TLS-ALPN-01 validation, use this one: no prompt.
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			if mgr := acmeMgr(); mgr != nil && acme.IsChallenge(hello) {
+				return nil, nil
 			}
-			name, _ := vhost.NormalizeHost(hello.ServerName) // empty (no SNI) picks the default site
+			name, _ := vhost.NormalizeHost(hello.ServerName)
 			site, _, ok := table().Lookup(name)
-			if !ok {
-				return nil, fmt.Errorf("no certificate for %q", hello.ServerName)
+			if !ok || site.clientAuth == nil {
+				return nil, nil
 			}
-			if site.cert != nil {
-				return site.cert, nil
+			remote := ""
+			if hello.Conn != nil {
+				remote = hello.Conn.RemoteAddr().String()
 			}
-			if site.tlsAuto && mgr != nil {
-				return mgr.GetCertificate(hello)
-			}
-			return nil, fmt.Errorf("no certificate for %q", hello.ServerName)
+			// The certificate comes from the same site as the policy, whatever a reload does meanwhile.
+			siteCert := func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return certificateOf(site, acmeMgr(), h) }
+			return site.clientAuth.handshakeConfig(tlsVersion(minVersion),
+				[]string{"h2", "http/1.1"}, siteCert, func(reason string) {
+					site.stats.clientAuth[clientAuthRefused].Add(1)
+					clientAuthRefusedAudit(aud, listener, site.site.Name, remote, reason)
+				}), nil
+		},
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return getCert(hello)
 		},
 	}
+}
+
+// (the certificate lookup is shared by the listener's configuration and the
+// per-connection ones of sites with client_auth)
+func certificateLookup(table func() *vhost.Table[*siteRuntime], acmeMgr func() *acme.Manager) func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		mgr := acmeMgr()
+		if mgr != nil && acme.IsChallenge(hello) {
+			return mgr.GetCertificate(hello)
+		}
+		name, _ := vhost.NormalizeHost(hello.ServerName) // empty (no SNI) picks the default site
+		site, _, ok := table().Lookup(name)
+		if !ok {
+			return nil, fmt.Errorf("no certificate for %q", hello.ServerName)
+		}
+		return certificateOf(site, mgr, hello)
+	}
+}
+
+// certificateOf is the certificate a site presents: its manual one, or the ACME manager's.
+func certificateOf(site *siteRuntime, mgr *acme.Manager, hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if site.cert != nil {
+		return site.cert, nil
+	}
+	if site.tlsAuto && mgr != nil {
+		return mgr.GetCertificate(hello)
+	}
+	return nil, fmt.Errorf("no certificate for %q", hello.ServerName)
 }

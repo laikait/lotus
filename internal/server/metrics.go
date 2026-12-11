@@ -47,6 +47,16 @@ const (
 	numProtos
 )
 
+// Outcomes of the client certificate check, as indexes into siteStats.clientAuth.
+const (
+	clientAuthVerified = iota
+	clientAuthAnonymous
+	clientAuthRefused
+	numClientAuth
+)
+
+var clientAuthNames = [numClientAuth]string{"verified", "anonymous", "refused"}
+
 const numClasses = 6 // 1xx 2xx 3xx 4xx 5xx, and anything else
 
 var (
@@ -60,6 +70,7 @@ type siteStats struct {
 	requests    [numProtos][numClasses]atomic.Uint64
 	bytes       atomic.Uint64
 	rateLimited atomic.Uint64
+	clientAuth  [numClientAuth]atomic.Uint64        // requests of a client_auth site, by outcome
 	compressed  [3]atomic.Uint64                    // responses compressed on the fly, by coding (see codingIndex)
 	compIn      atomic.Uint64                       // body bytes before compression
 	compOut     atomic.Uint64                       // and after
@@ -198,6 +209,14 @@ func (s *Server) WriteMetrics(w *metrics.Writer) {
 	for _, n := range all {
 		if v := n.st.rateLimited.Load(); v > 0 {
 			w.Sample(float64(v), metrics.L("site", n.name))
+		}
+	}
+	w.Family("lotus_client_auth_total", "counter", "Requests to sites with client_auth, by outcome: verified (a certificate), anonymous (none, optional mode), refused (answered 421) and handshakes the policy refused.")
+	for _, n := range all {
+		for i, name := range clientAuthNames {
+			if v := n.st.clientAuth[i].Load(); v > 0 {
+				w.Sample(float64(v), metrics.L("site", n.name), metrics.L("outcome", name))
+			}
 		}
 	}
 	s.writeCompressionMetrics(w, all)

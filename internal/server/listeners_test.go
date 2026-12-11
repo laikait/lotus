@@ -211,6 +211,28 @@ func TestReloadThatCannotBindKeepsEverythingRunning(t *testing.T) {
 	}
 }
 
+// A reload that makes the ACME manager and then fails must not leave the manager behind.
+func TestFailedReloadLeavesNoACMEManager(t *testing.T) {
+	root := docroot(t, "x")
+	h := start(t, listenersConfig(root, "http"))
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+
+	cfg := listenersConfig(root, "http", "taken")
+	cfg.Listeners[1].Address = busy.Addr().String()
+	cfg.Sites[0].TLS = model.TLSAutomatic
+	cfg.TLS.ACME = &model.ACME{Email: "admin@example.test", Storage: filepath.Join(t.TempDir(), "certs")}
+	if err := h.srv.Reload(cfg); err == nil {
+		t.Fatal("the reload should fail: one listener cannot be bound")
+	}
+	if h.srv.acmeManager() != nil {
+		t.Error("the failed reload left an ACME manager installed")
+	}
+}
+
 // A metrics listener that appears is not opened by a reload (that needs a restart); the reload does not fail for it,
 // and nothing new listens.
 func TestReloadDoesNotOpenAMetricsListener(t *testing.T) {

@@ -63,6 +63,7 @@ address) is ever a label, so a client can't make the number of series grow.
 | `lotus_http_response_bytes_total` | counter | `site` | body bytes sent |
 | `lotus_http_request_duration_seconds` | histogram | `site` | time from the start of the request to the end of the response; buckets from 5 ms to 60 s |
 | `lotus_http_rate_limited_total` | counter | `site` | 429 answers from a rate limit or a password lock-out |
+| `lotus_client_auth_total` | counter | `site`, `outcome` | requests of a site with `client_auth` ([mtls.md](mtls.md)): `verified`, `anonymous`, `refused` (421 answers and handshakes the policy refused) |
 | `lotus_requests_dropped_total` | counter | | requests rejected by the HTTP server before routing (malformed, too large, too slow) |
 | `lotus_connections_active` / `_limit` | gauge | | open connections (TCP and QUIC) against `max_connections` |
 | `lotus_connections_rejected_total` | counter | `limit` | connections closed at once: `max_connections` or `max_connections_per_ip` |

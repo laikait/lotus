@@ -101,6 +101,10 @@ func wrap(ctx schema.Context, example string) string {
 
 	var b strings.Builder
 	b.WriteString("lotus_config_version 1\n\nserver {\n" + fixtures)
+	if strings.Contains(example, `"secure"`) {
+		// An example that names the https listener "secure" gets it (other examples must not be attached to it).
+		b.WriteString("    listen \"secure\" {\n        address \"127.0.0.1:8443\"\n        protocol https\n    }\n")
+	}
 	depth := 1
 	// chain[0] is the server itself, already open.
 	for _, c := range chain[1:] {
