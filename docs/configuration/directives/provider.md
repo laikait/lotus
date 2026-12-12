@@ -9,7 +9,7 @@ provider <name>
 | | |
 |---|---|
 | **Contexts** | `dns` |
-| **Arguments** | `name`: one of cloudflare|exec |
+| **Arguments** | `name`: one of cloudflare|route53|exec |
 | **How often** | at most once |
 | **Default** | none |
 | **Request-time placeholders** | no |
@@ -18,7 +18,7 @@ provider <name>
 
 ### Description
 
-cloudflare sets the record through the Cloudflare API. exec runs a program you provide with `present` or `cleanup` and the record in LOTUS_ACME_ZONE, LOTUS_ACME_NAME, LOTUS_ACME_VALUE and LOTUS_ACME_TTL (see docs/architecture/acme.md).
+cloudflare sets the record through the Cloudflare API. route53 uses Amazon Route 53 with the AWS credentials of the LOTUS process (environment, shared config file or instance role; nothing is written in this file). exec runs a program you provide with `present` or `cleanup` and the record in LOTUS_ACME_ZONE, LOTUS_ACME_NAME, LOTUS_ACME_VALUE and LOTUS_ACME_TTL (see docs/architecture/acme.md).
 
 ### Security
 
@@ -27,6 +27,5 @@ exec runs with the privileges of the LOTUS user. Only the administrator configur
 ### Example
 
 ```text
-provider cloudflare
-api_token env("CLOUDFLARE_API_TOKEN")
+provider route53
 ```

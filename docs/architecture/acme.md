@@ -2,9 +2,9 @@
 
 Status: HTTP-01, TLS-ALPN-01 and DNS-01 (so wildcard certificates) work against
 any ACME CA (Let's Encrypt by default), tested against Pebble, Let's Encrypt's
-test CA. DNS-01 has two providers: Cloudflare, and `exec`, which runs a program
-of yours so that any DNS service can be used. Not built yet: other built-in DNS
-providers, on-demand issuance (deliberately), OCSP stapling, a certificate status
+test CA. DNS-01 has three providers: Cloudflare, Amazon Route 53, and `exec`, which runs
+a program of yours so that any DNS service can be used. Not built yet: other
+built-in DNS providers, on-demand issuance (deliberately), OCSP stapling, a certificate status
 command, and certificate storage shared between several LOTUS instances beyond
 what the storage directory gives.
 
@@ -134,13 +134,58 @@ DNS-01 for ordinary names; the CA picks. To use DNS only, add
 
 | Directive in `dns` | Meaning |
 |---|---|
-| `provider` | `cloudflare` or `exec` |
+| `provider` | `cloudflare`, `route53` or `exec` |
 | `api_token` | Cloudflare API token with Zone.DNS:Edit (and Zone:Read unless limited to one zone). Not a global key. Redacted in all output; use `env(...)` |
 | `command` | the program of the `exec` provider |
 | `propagation_delay` | wait this long after publishing before checking |
 | `propagation_timeout` | how long to keep checking that the record is visible (default 2m) |
 | `propagation_check` | `false` asks the CA without checking first; for split-horizon DNS where the servers you can query don't show what the CA sees |
 | `resolvers` | DNS servers (`host:port`) used for the checks and to find which zone a name belongs to |
+
+### The `route53` provider
+
+Amazon Route 53, for **public** hosted zones. There is no secret in the LOTUS file: the
+AWS SDK finds the credentials of the LOTUS process when a challenge runs, in the usual
+order: the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`),
+a web identity (`AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, as on EKS), the shared
+files (`AWS_PROFILE`, `~/.aws/credentials` of the account LOTUS runs as), then the container
+or EC2 instance role. A configuration that cannot be loaded (an `AWS_PROFILE` that does not
+exist) fails that challenge with a message instead of stopping the server (one narrow case remains: a config or CA bundle file that is removed, unreadable or changed during the first challenge). Set `AWS_REGION` (any region works for Route 53;
+`us-east-1` is fine). Prefer an instance role or short-lived credentials. `api_token` and
+`command` are refused with this provider.
+
+For a Windows service or a systemd unit the variables must be set for the service itself
+(system environment variables on Windows; `Environment=` or `EnvironmentFile=` in a unit
+drop-in on Linux), not only in your shell.
+
+Least access that works (replace the zone ID):
+
+```json
+{"Version": "2012-10-17", "Statement": [
+  {"Effect": "Allow", "Action": "route53:ListHostedZonesByName", "Resource": "*"},
+  {"Effect": "Allow", "Action": "route53:ListResourceRecordSets", "Resource": "arn:aws:route53:::hostedzone/ZONEID"},
+  {"Effect": "Allow", "Action": "route53:ChangeResourceRecordSets", "Resource": "arn:aws:route53:::hostedzone/ZONEID",
+   "Condition": {
+     "ForAllValues:StringEquals": {
+       "route53:ChangeResourceRecordSetsActions": ["UPSERT", "DELETE"],
+       "route53:ChangeResourceRecordSetsRecordTypes": ["TXT"],
+       "route53:ChangeResourceRecordSetsNormalizedRecordNames": ["_acme-challenge.example.com"]},
+     "Null": {
+       "route53:ChangeResourceRecordSetsActions": "false",
+       "route53:ChangeResourceRecordSetsRecordTypes": "false",
+       "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false"}}}
+]}
+```
+
+Checked in the tests only against a fake Route 53 endpoint (the record is set with UPSERT
+and removed again, signed with the process credentials); not run against real AWS. Limits:
+there is no setting for a hosted zone ID or a region in the file. The zone is found by name
+and the first one AWS lists is used, so a private zone with the same name as the public one
+can be picked (the record then never reaches the CA): keep such names out of the account or
+use the `exec` provider. If a credential helper (`credential_process`) prints malformed
+output, the AWS error may quote it in the log.
+The policy above is for one name; add each `_acme-challenge.NAME` you request (a wildcard
+and its apex share one).
 
 ### The `exec` provider
 

@@ -58,3 +58,47 @@ func TestAdminPasswdFromStdinAndUsers(t *testing.T) {
 		t.Error("a bad name was accepted")
 	}
 }
+
+func TestAdminTokenCreateListRevoke(t *testing.T) {
+	users := filepath.Join(t.TempDir(), "u.txt")
+	var out, errb bytes.Buffer
+	if code := run([]string{"admin", "token", "create", "--users", users, "--label", "ci deploy", "--role", "admin", "--expires", "30d", "--allow", "10.0.0.0/8"}, &out, &errb); code != exitOK {
+		t.Fatalf("create: %d %s", code, errb.String())
+	}
+	token := strings.TrimSpace(out.String())
+	if !strings.HasPrefix(token, "lotus_v1.") || strings.Count(token, "\n") != 0 {
+		t.Fatalf("standard output must be the token alone: %q", out.String())
+	}
+	if strings.Contains(errb.String(), token) {
+		t.Error("the token is printed twice")
+	}
+	data, err := os.ReadFile(admin.TokensPathFor(users))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), token[len(token)-43:]) {
+		t.Error("the secret is in the tokens file")
+	}
+	out.Reset()
+	if code := run([]string{"admin", "token", "list", "--users", users}, &out, &errb); code != exitOK || !strings.Contains(out.String(), "ci deploy") || !strings.Contains(out.String(), "10.0.0.0/8") || strings.Contains(out.String(), token) {
+		t.Errorf("list: %d %q", code, out.String())
+	}
+	id := strings.Split(token, ".")[1]
+	out.Reset()
+	if code := run([]string{"admin", "token", "revoke", id, "--users", users}, &out, &errb); code != exitOK || !strings.Contains(out.String(), "revoked") {
+		t.Errorf("revoke: %d %q", code, out.String())
+	}
+	out.Reset()
+	if code := run([]string{"admin", "token", "revoke", id, "--users", users}, &out, &errb); code != exitOK || !strings.Contains(out.String(), "nothing to do") {
+		t.Errorf("second revoke: %d %q", code, out.String())
+	}
+	for name, args := range map[string][]string{
+		"no label":    {"admin", "token", "create", "--users", users},
+		"bad expiry":  {"admin", "token", "create", "--users", users, "--label", "x", "--expires", "soon"},
+		"bad address": {"admin", "token", "create", "--users", users, "--label", "x", "--allow", "nope"},
+	} {
+		if code := run(args, &out, &errb); code == exitOK {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -252,7 +252,7 @@ type ACME struct {
 
 // DNSChallenge says how the DNS record of a dns-01 validation is published.
 type DNSChallenge struct {
-	Provider           string   `json:"provider"` // "cloudflare" or "exec"
+	Provider           string   `json:"provider"` // "cloudflare", "route53" or "exec"
 	APIToken           Secret   `json:"api_token,omitempty"`
 	Command            string   `json:"command,omitempty"`
 	PropagationDelay   Duration `json:"propagation_delay,omitempty"`

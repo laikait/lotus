@@ -224,7 +224,7 @@ func (c adminCloser) Close() error {
 
 func cmdAdmin(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: lotus admin <enable|passwd|users|cert> [options]")
+		fmt.Fprintln(stderr, "usage: lotus admin <enable|passwd|users|cert|token> [options]")
 		return exitUsage
 	}
 	switch args[0] {
@@ -236,8 +236,10 @@ func cmdAdmin(args []string, stdout, stderr io.Writer) int {
 		return cmdAdminUsers(args[1:], stdout, stderr)
 	case "cert":
 		return cmdAdminCert(args[1:], stdout, stderr)
+	case "token":
+		return cmdAdminToken(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "lotus admin: unknown subcommand %q\n\nsubcommands: enable, passwd, users, cert\n", args[0])
+		fmt.Fprintf(stderr, "lotus admin: unknown subcommand %q\n\nsubcommands: enable, passwd, users, cert, token\n", args[0])
 		return exitUsage
 	}
 }

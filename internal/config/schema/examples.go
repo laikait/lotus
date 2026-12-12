@@ -30,8 +30,7 @@ propagation_delay 20s`,
 	"dns/propagation_timeout": `provider cloudflare
 api_token env("CLOUDFLARE_API_TOKEN")
 propagation_timeout 5m`,
-	"dns/provider": `provider cloudflare
-api_token env("CLOUDFLARE_API_TOKEN")`,
+	"dns/provider": `provider route53`,
 	"dns/resolvers": `provider cloudflare
 api_token env("CLOUDFLARE_API_TOKEN")
 resolvers [ "1.1.1.1:53", "8.8.8.8:53" ]`,

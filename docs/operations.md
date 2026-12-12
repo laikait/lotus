@@ -48,6 +48,7 @@ Back up these, together:
 
 - Web admin accounts: `lotus admin passwd NAME`, `lotus admin users`, or the Users page (roles `admin` and `viewer`; the last admin cannot be removed). A password change signs that account out everywhere.
 - The admin listens on `0.0.0.0:7080` over HTTPS after install (`lotus setup`). Restrict who can reach it with the `allow` list (`sudo -u lotus lotus setup --reconfigure --allow NETWORK`, or the Settings page) and the firewall; or move it back to this computer only (`sudo -u lotus lotus setup --reconfigure --address 127.0.0.1:7080 --no-tls --allow any`) and use an SSH tunnel.
+- API tokens for scripts: `lotus admin token create --label NAME [--role admin] [--expires 90d] [--allow CIDR]`, `lotus admin token list`, `lotus admin token revoke ID` (HTTPS only; a few read and action routes; see docs/architecture/admin.md).
 - The admin's certificate is self-signed and valid for a year: `sudo -u lotus lotus admin cert rotate` makes a new one (restart afterwards), or put a real certificate on the Settings page.
 - Sign-in protection: five wrong passwords from one address within ten minutes lock it out until ten minutes after its first wrong one (counted before the check, so a burst of parallel attempts cannot get around it), and at most four password checks run at once.
 - Run configuration commands as the service account on Linux (`sudo -u lotus lotus ...`); root refuses config files that `lotus` owns.

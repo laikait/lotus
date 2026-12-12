@@ -46,6 +46,7 @@ type Options struct {
 	Upstreams  func() map[string][]BackendLive // the running state of every backend, by upstream name; nil: none
 	Logs       func() []LogSource              // the log files that can be shown; nil: none
 	Users      Users
+	Tokens     Tokens // API tokens; the zero value: next to the users file
 	SessionTTL time.Duration
 	Allow      []netip.Prefix // empty: any address
 	Secure     bool           // the listener is HTTPS: the cookie gets the Secure attribute
@@ -57,6 +58,7 @@ type Options struct {
 type session struct {
 	user, role, csrf string
 	expires          time.Time
+	viaToken         bool // an API token, not a browser sign-in: no cookie, no CSRF token
 }
 
 type failures struct {
@@ -77,6 +79,8 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	fails    map[string]*failures
+	tokFails map[string]*failures // the same for API tokens, apart from sign-ins
+	lastNow  time.Time            // the latest time seen, so that a clock set back cannot revive an expired token
 
 	verifySlots chan struct{} // one token per password check that is running
 }
@@ -92,7 +96,10 @@ func New(opts Options) *Server {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	s := &Server{opts: opts, log: opts.Log.With("component", "admin"), sessions: map[string]*session{}, fails: map[string]*failures{},
+	if opts.Tokens.Path == "" && opts.Users.Path != "" {
+		opts.Tokens.Path = TokensPathFor(opts.Users.Path)
+	}
+	s := &Server{opts: opts, log: opts.Log.With("component", "admin"), sessions: map[string]*session{}, fails: map[string]*failures{}, tokFails: map[string]*failures{},
 		verifySlots: make(chan struct{}, maxVerifies)}
 	s.http = &http.Server{
 		Handler:           s.Handler(),
@@ -278,15 +285,19 @@ func remote(r *http.Request) string {
 func (s *Server) auth(min string, next func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		change := r.Method != http.MethodGet && r.Method != http.MethodHead
-		sess := s.sessionOf(r)
-		if sess == nil {
+		var sess *session
+		if len(r.Header.Values("Authorization")) > 0 {
+			if sess = s.bearer(w, r); sess == nil {
+				return
+			}
+		} else if sess = s.sessionOf(r); sess == nil {
 			if change { // a page polling for its session after the sign-in expired is not worth a line
 				s.denied(r, "", "no_session")
 			}
 			writeError(w, http.StatusUnauthorized, "sign in first")
 			return
 		}
-		if change {
+		if change && !sess.viaToken {
 			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(sess.csrf)) != 1 {
 				s.denied(r, sess.user, "csrf")
 				writeError(w, http.StatusForbidden, "missing or wrong CSRF token")
@@ -454,22 +465,26 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request, sess *session) {
 // admit reserves one sign-in attempt for an address and says whether it may go on: false when the address already has
 // maxFailures wrong passwords, or attempts still being checked, inside the window, or when the table of addresses is
 // full of attempts in progress. Every admitted attempt must be ended with release.
-func (s *Server) admit(ip string) bool {
+func (s *Server) admit(ip string) bool { return s.admitIn(s.fails, ip) }
+
+// admitIn is admit for one table of addresses (sign-ins and API tokens each have their own, so that failures of one
+// kind cannot push the other's lock-outs out of a full table).
+func (s *Server) admitIn(tbl map[string]*failures, ip string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.opts.Now()
-	f := s.fails[ip]
+	f := tbl[ip]
 	if f != nil && f.pending == 0 && f.count > 0 && now.Sub(f.first) > failureWindow {
-		delete(s.fails, ip)
+		delete(tbl, ip)
 		f = nil
 	}
 	if f == nil {
-		s.makeRoomLocked(now)
-		if len(s.fails) >= maxFailTable {
+		makeRoom(tbl, now)
+		if len(tbl) >= maxFailTable {
 			return false // every remembered address is being checked right now: refuse a new one
 		}
 		f = &failures{first: now}
-		s.fails[ip] = f
+		tbl[ip] = f
 	}
 	if f.count+f.pending >= maxFailures {
 		return false
@@ -483,9 +498,13 @@ func (s *Server) admit(ip string) bool {
 // An attempt that never got as far as a check counts for nothing. An address with nothing left is forgotten.
 // It reports whether this wrong password locked the address out.
 func (s *Server) release(ip string, wrong, success bool) (lockedOut bool) {
+	return s.releaseIn(s.fails, ip, wrong, success)
+}
+
+func (s *Server) releaseIn(tbl map[string]*failures, ip string, wrong, success bool) (lockedOut bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.fails[ip]
+	f := tbl[ip]
 	if f == nil {
 		return false
 	}
@@ -503,25 +522,27 @@ func (s *Server) release(ip string, wrong, success bool) (lockedOut bool) {
 		f.count = 0
 	}
 	if f.pending == 0 && f.count == 0 {
-		delete(s.fails, ip)
+		delete(tbl, ip)
 	}
 	return lockedOut
 }
 
 // makeRoomLocked keeps the table of failing addresses bounded without forgetting everybody at once: first the
 // entries whose window has passed, then, if the table is still full, the oldest ones.
-func (s *Server) makeRoomLocked(now time.Time) {
-	if len(s.fails) < maxFailTable {
+func (s *Server) makeRoomLocked(now time.Time) { makeRoom(s.fails, now) }
+
+func makeRoom(tbl map[string]*failures, now time.Time) {
+	if len(tbl) < maxFailTable {
 		return
 	}
-	for ip, f := range s.fails {
+	for ip, f := range tbl {
 		if f.pending == 0 && now.Sub(f.first) > failureWindow {
-			delete(s.fails, ip)
+			delete(tbl, ip)
 		}
 	}
-	for len(s.fails) >= maxFailTable {
+	for len(tbl) >= maxFailTable {
 		oldest, when := "", now
-		for ip, f := range s.fails {
+		for ip, f := range tbl {
 			if f.pending == 0 && !f.first.After(when) {
 				oldest, when = ip, f.first
 			}
@@ -529,7 +550,7 @@ func (s *Server) makeRoomLocked(now time.Time) {
 		if oldest == "" {
 			return // everything left is being checked right now
 		}
-		delete(s.fails, oldest)
+		delete(tbl, oldest)
 	}
 }
 

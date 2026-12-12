@@ -474,6 +474,9 @@ func (c *compiler) checkChallenges(d *ast.Directive, a *model.ACME) {
 			c.diags.Error(d.Pos, diag.CodeInvalidValue, "the exec dns provider needs a command")
 		case n.Provider == "exec" && n.APIToken != "":
 			c.diags.Error(d.Pos, diag.CodeInvalidValue, "api_token belongs to the cloudflare dns provider, not exec")
+		case n.Provider == "route53" && (n.APIToken != "" || n.Command != ""):
+			c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue, "the route53 dns provider takes no api_token or command",
+				"it reads the AWS credentials from the environment, the shared AWS config or the instance role (docs/architecture/acme.md)")
 		}
 	}
 }

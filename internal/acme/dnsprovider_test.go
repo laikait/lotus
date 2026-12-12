@@ -136,6 +136,7 @@ func TestDNSSettingsAreChecked(t *testing.T) {
 	}
 	for name, d := range map[string]DNS{
 		"cloudflare": {Provider: "cloudflare", APIToken: "t"},
+		"route53":    {Provider: "route53"},
 		"exec":       {Provider: "exec", Command: "x"},
 	} {
 		if _, err := d.solver(); err != nil {

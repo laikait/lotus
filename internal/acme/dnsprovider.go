@@ -19,7 +19,7 @@ import (
 // DNS says how DNS-01 challenges are answered: which provider sets the TXT
 // record, and how long to wait for it to be visible.
 type DNS struct {
-	// Provider is "cloudflare" or "exec". Tests may set Custom instead.
+	// Provider is "cloudflare", "route53" or "exec". Tests may set Custom instead.
 	Provider string
 	// APIToken is the Cloudflare API token (Zone.DNS:Edit; Zone:Read if the
 	// token isn't limited to one zone).
@@ -51,6 +51,9 @@ func (d *DNS) provider() (certmagic.DNSProvider, error) {
 			return nil, errors.New("dns provider cloudflare needs an api_token")
 		}
 		return &cloudflare.Provider{APIToken: d.APIToken}, nil
+	case d.Provider == "route53":
+		// No credentials here: the AWS SDK finds them (environment, shared config, instance role) when a challenge runs.
+		return newRoute53(), nil
 	case d.Provider == "exec":
 		if d.Command == "" {
 			return nil, errors.New("dns provider exec needs a command")

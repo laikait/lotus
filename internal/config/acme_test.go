@@ -134,6 +134,14 @@ func TestCompileDNSSettings(t *testing.T) {
 	}
 }
 
+func TestCompileRoute53NeedsNoSecret(t *testing.T) {
+	c := compile(t, acmeWith(`email "a@b.c"
+        dns { provider "route53" }`, `aliases [ "*.example.com" ]`))
+	if d := c.TLS.ACME.DNS; d == nil || d.Provider != "route53" || d.APIToken != "" || d.Command != "" {
+		t.Errorf("%+v", d)
+	}
+}
+
 func TestDNSErrors(t *testing.T) {
 	for name, tc := range map[string]struct{ acme, site, text string }{
 		"dns-01 without a dns block":    {`challenges [ "dns-01" ]`, "", "no dns block"},
@@ -141,6 +149,8 @@ func TestDNSErrors(t *testing.T) {
 		"cloudflare without a token":    {`dns { provider "cloudflare" }`, "", "api_token"},
 		"cloudflare with a command":     {"dns { provider \"cloudflare\"\n api_token \"t\"\n command \"x\" }", "", "exec dns provider"},
 		"exec without a command":        {`dns { provider "exec" }`, "", "needs a command"},
+		"route53 with a token":          {"dns { provider \"route53\"\n api_token \"t\" }", "", "route53 dns provider"},
+		"route53 with a command":        {"dns { provider \"route53\"\n command \"x\" }", "", "route53 dns provider"},
 		"exec with a token":             {"dns { provider \"exec\"\n command \"x\"\n api_token \"t\" }", "", "cloudflare dns provider"},
 		"no provider":                   {`dns { propagation_delay 1s }`, "", "provider"},
 		"unknown provider":              {`dns { provider "route66" }`, "", ""},

@@ -167,6 +167,33 @@ lotus admin users
 
 The password is asked twice without echo; `--password-stdin` and `--password-file FILE` are for scripts and the installer. At least 10 characters. Passwords are stored as argon2id hashes in the users file (`name:role:hash`, one per line); the file is read at every sign-in, so a change works at once. `admin` may change things (Reload today), `viewer` only looks.
 
+## API tokens (scripts and tools)
+
+A script, a CI job or a deployment tool cannot sign in through a browser. It uses an **API token**:
+
+```text
+lotus admin token create --label "deploy script" [--role viewer|admin] [--expires 90d|2027-01-31T00:00:00Z] [--allow 203.0.113.0/24 ...] [--config FILE | --users FILE]
+lotus admin token list
+lotus admin token revoke ID
+```
+
+`create` prints the token once (the only time it exists in full; keep it in a secret manager) and the details on standard error. A token looks like `lotus_v1.<id>.<secret>`; the file `admin-tokens.json` next to the users file (for a users file with another name than `admin-users.txt`: the users file's name plus `.tokens.json`) keeps only the id and a SHA-256 of the secret, owner-only (mode 0600; on Windows SYSTEM, Administrators and the account running the command). The file is read at every token request, so `revoke` works at once, on open connections too, and nothing needs a reload. A role defaults to `viewer`; `--allow` limits the addresses the token may be used from (the address of the connection; `X-Forwarded-For` and the like are ignored). Rotate by making a new token, switching the client, then revoking the old id.
+
+```sh
+curl --cacert admin.crt -H "Authorization: Bearer $LOTUS_TOKEN" https://HOST:7080/v1/status
+curl --cacert admin.crt -X POST -H "Authorization: Bearer $LOTUS_TOKEN" https://HOST:7080/v1/reload
+```
+
+Rules:
+
+- **HTTPS only**, loopback included (a token sent in clear text is a token given away). Check the server with the admin certificate (`admin-tls/admin.crt`, see Security below).
+- Routes: `GET /v1/status`, `/v1/health`, `/v1/sites`, `/v1/certs`, `/v1/cache` (any token) and `POST /v1/reload`, `/v1/cache/purge`, `/v1/certs/renew` (an `admin` token). Everything else behind the session check (accounts, logs, raw configuration, settings, site and listener changes) answers 403 to a token and stays for browser sessions; sign-in and the page ignore the header.
+- No CSRF token is needed (a browser does not add an `Authorization` header by itself), and a request that carries both an `Authorization` header and a cookie, or two `Authorization` headers, is refused (400): there is no mixing of the two ways in.
+- A wrong, unknown, revoked or expired token all get the same `401`. Five wrong tokens from one address lock that address's token use out (`429`, `Retry-After`) until ten minutes after the first of the five (so the lock can be shorter than ten minutes); this is separate from the sign-in lock-out. A token used from outside its `--allow` list gets `403`. A damaged or unsafe tokens file (readable by others on Linux, not a regular file, bad JSON) refuses every token (fail closed); a missing file means no tokens.
+- Expiry uses the clock but never goes back (one mark shared by all tokens): while the server runs, a clock set back below a time that a token request already saw does not revive an expired token (one that is not asked about before the clock moves is judged by the new time). After a restart the clock is the host's; **revoke tokens before restarting with a clock corrected backwards**.
+- Audit log (see audit.md): a change made with a token is recorded with the actor `token:<id>`; refusals as `admin.token_denied` (reason only, never what the client sent) and `admin.token_lockout`. The token itself is never written anywhere. Creating and revoking happen on the command line and are not recorded by the server.
+- A tokens file whose folder other accounts can change is not trusted (keep it with the users file); a command that stops for over ten minutes while holding the file's lock file can lose a later change, and two commands that both find the same stale lock can both proceed. `HEAD` works wherever `GET` does. Not built: managing tokens from the panel or the API, a per-token rate limit, scopes finer than the role, mTLS for the admin listener.
+
 ## Security
 
 - Sessions: a random 256-bit id in a cookie that is `HttpOnly`, `SameSite=Strict` (and `Secure` when the listener is HTTPS), kept in memory, ended by sign-out, expiry (`session_ttl`) or a restart. The cookie is `Secure` only with HTTPS so that the loopback `http://127.0.0.1:7080/` works.

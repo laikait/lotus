@@ -354,8 +354,8 @@ func buildDefault() *Registry {
 	)
 
 	r.Define(CtxDNS,
-		scalar("provider", "name", Enum("cloudflare", "exec"), "none",
-			"cloudflare sets the record through the Cloudflare API. exec runs a program you provide with `present` or `cleanup` and the record in LOTUS_ACME_ZONE, LOTUS_ACME_NAME, LOTUS_ACME_VALUE and LOTUS_ACME_TTL (see docs/architecture/acme.md).",
+		scalar("provider", "name", Enum("cloudflare", "route53", "exec"), "none",
+			"cloudflare sets the record through the Cloudflare API. route53 uses Amazon Route 53 with the AWS credentials of the LOTUS process (environment, shared config file or instance role; nothing is written in this file). exec runs a program you provide with `present` or `cleanup` and the record in LOTUS_ACME_ZONE, LOTUS_ACME_NAME, LOTUS_ACME_VALUE and LOTUS_ACME_TTL (see docs/architecture/acme.md).",
 			"exec runs with the privileges of the LOTUS user. Only the administrator configuration can name it."),
 		func() *Directive {
 			d := scalar("api_token", "token", String(), "none",
