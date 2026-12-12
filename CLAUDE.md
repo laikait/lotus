@@ -135,3 +135,7 @@ Open items:
 5. The team and timeline (Â§24 of the spec) and the overdue Phase 1 re-estimate in `docs/roadmap/estimates.md`.
 
 Backlog (from `docs/roadmap/1.0-checklist.md`): (the application tests, including the PHP-FPM one, are green on Windows, Linux in WSL and CI; checklist row 6 is done); binary upgrade phase B (phase A done 2026-12-11); a file-system cache tier; `.deb`/`.rpm`/MSI packages; mTLS v1 and the audit log (both done; mTLS v2 = revocation, HTTP/3, proxy identity), (the third DNS provider, Route 53, and the admin API tokens are done); a FreeBSD CI run; a 1,000-reload test and a soak test; the security suite and an external review; the module-architecture decision (recommended: 1.x); an Apache `httpd.conf` translator; an open-file cache for static files (a trade-off, not a fix).
+
+## Memory (2026-12-12)
+
+Claude's memory notes live in the repository, in `.claude/memory/` (`MEMORY.md` is the index), so they move with it to a new machine. On a new machine, point Claude's auto-memory at that folder or copy the notes into its memory directory.
