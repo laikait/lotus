@@ -4,13 +4,11 @@ origin: www/lotus
 comment: LOTUS web server
 maintainer: noreply@invalid.example
 www: https://github.com/laikait/lotus
-arch: "freebsd:@ABI@"
+abi: "@ABI@"
 prefix: /usr/local
 desc: <<EOD
 LOTUS is a web server for PHP sites, static files and reverse proxying, with a web admin,
 HTTP/2, HTTP/3, automatic HTTPS and an Apache/Nginx migration path.
 Licence: the LOTUS Licence (source-available; see /usr/local/share/doc/lotus/LICENSE).
 EOD
-licenses: [UNKNOWN]
-licenselogic: single
 categories: [www]

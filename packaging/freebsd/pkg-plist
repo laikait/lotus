@@ -1,3 +1,5 @@
+@owner root
+@group wheel
 bin/lotus
 etc/rc.d/lotus
 @sample etc/lotus/main.conf.sample
