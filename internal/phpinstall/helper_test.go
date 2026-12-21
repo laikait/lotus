@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -222,7 +223,8 @@ func TestHelperIsNotAvailableWithoutItsPieces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(r.reqDir, 0o700)
-	if os.Geteuid() != 0 && r.m.CanInstall() {
+	// Windows has no root and its chmod does not stop writes, so the case cannot be made there.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 && r.m.CanInstall() {
 		t.Error("a request folder the service can't write to is no help")
 	}
 }
