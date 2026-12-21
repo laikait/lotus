@@ -312,3 +312,78 @@ func TestAManagedListenerThatIsTheOnlyOneCannotBeDeleted(t *testing.T) {
 		t.Errorf("the file went away: %v", err)
 	}
 }
+
+// A server that already listens on 80 and 443 (the package makes the first one; the Listeners page makes others): the
+// HTTPS setup and the panel certificate button must not write a second listener on the same address, which made the
+// whole configuration invalid ("both bind 0.0.0.0:80").
+func TestHTTPSSetupReusesListenersThatExist(t *testing.T) {
+	e, _, cookie, csrf := siteEnv(t)
+	for name, body := range map[string]string{"web": `{"address":"0.0.0.0:80"}`, "secure": `{"address":"0.0.0.0:443","https":true}`} {
+		if rec := e.do("PUT", "/v1/listeners/"+name, body, csrf, cookie); rec.Code != 200 {
+			t.Fatalf("listener %s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	rec := e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:443","http":"0.0.0.0:80"}`, csrf, cookie)
+	if rec.Code != 200 {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	text, _ := os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile))
+	if strings.Contains(string(text), `listen "lotus-http"`) || strings.Contains(string(text), `listen "lotus-https"`) {
+		t.Errorf("a second listener was written on an address that is taken:\n%s", text)
+	}
+	if !strings.Contains(string(text), "acme") {
+		t.Errorf("the acme block is missing:\n%s", text)
+	}
+	// Only the address that is taken is skipped: HTTPS moved to a free port gets its own listener again.
+	if rec = e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:8443","http":"0.0.0.0:80"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("other port: %d %s", rec.Code, rec.Body)
+	}
+	text, _ = os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile))
+	if strings.Contains(string(text), `listen "lotus-http"`) || !strings.Contains(string(text), `listen "lotus-https"`) {
+		t.Errorf("after moving HTTPS:\n%s", text)
+	}
+}
+
+func TestSameBind(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"0.0.0.0:80", "0.0.0.0:80", true}, {"0.0.0.0:80", "[::]:80", true}, {":80", "0.0.0.0:80", true},
+		{"0.0.0.0:80", "0.0.0.0:443", false}, {"127.0.0.1:80", "0.0.0.0:80", false}, {"127.0.0.1:80", "127.0.0.1:80", true},
+	} {
+		if got := sameBind(c.a, c.b); got != c.want {
+			t.Errorf("sameBind(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}
+
+func TestHTTPSSetupCanOfferHTTP3(t *testing.T) {
+	e, _, cookie, csrf := siteEnv(t)
+	if rec := e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:443","http":"0.0.0.0:80","http3":true}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	text, _ := os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile))
+	if !strings.Contains(string(text), "http3 true") {
+		t.Errorf("HTTP/3 is not on the HTTPS listener:\n%s", text)
+	}
+	// Off by default, and saving again without it turns it off.
+	if rec := e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:443","http":"0.0.0.0:80"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("save again: %d %s", rec.Code, rec.Body)
+	}
+	if text, _ = os.ReadFile(e.srv.opts.Sites.File(sitefile.ServerFile)); strings.Contains(string(text), "http3") {
+		t.Errorf("HTTP/3 stayed on:\n%s", text)
+	}
+	// An HTTPS listener made elsewhere on that address can't be given HTTP/3 from here: say where to do it.
+	if rec := e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:9443"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatal(rec.Body)
+	}
+	e.do("DELETE", "/v1/https", "", csrf, cookie)
+	if rec := e.do("PUT", "/v1/listeners/secure", `{"address":"0.0.0.0:443","https":true}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("listener: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("PUT", "/v1/https", `{"email":"ops@example.com","https":"0.0.0.0:443","http3":true}`, csrf, cookie)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "Listeners page") {
+		t.Errorf("HTTP/3 on an existing listener: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -183,3 +183,51 @@ func TestRemoveRefusesANameThatIsAPath(t *testing.T) {
 		t.Errorf("remove ../main: %v", err)
 	}
 }
+
+// A web directory that can't be made is said so, and no site file is left behind (the panel used to ignore it and
+// then fail with "no such file or directory" from the reload).
+func TestAddSaysWhenTheWebDirectoryCannotBeMade(t *testing.T) {
+	st, dir := newStore(t)
+	blocker := filepath.Join(dir, "afile")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.ToSlash(filepath.Join(blocker, "site"))
+	_, err := st.Add(Spec{Name: "blocked.test", Root: root}, true)
+	var bad *ValidationError
+	if !errors.As(err, &bad) || !strings.Contains(bad.Msg, "could not be made") || !strings.Contains(bad.Msg, "chown lotus") {
+		t.Fatalf("error: %v", err)
+	}
+	if _, statErr := os.Stat(st.File("blocked.test")); statErr == nil {
+		t.Error("the site file was left behind")
+	}
+	// Without asking for the folder it is the reload's job to complain, as before.
+	if _, err := st.Add(Spec{Name: "blocked.test", Root: root}, false); err != nil {
+		t.Errorf("add without creating the folder: %v", err)
+	}
+}
+
+func TestManualTLSRoundTripsAndNeedsItsFiles(t *testing.T) {
+	sp := Normalize(Spec{Name: "shop.example.com", Root: "/var/www/shop", TLS: "manual", Certificate: "/etc/lotus/certs/shop.example.com/fullchain.pem", CertificateKey: "/etc/lotus/certs/shop.example.com/privkey.pem"})
+	if err := Validate(sp); err != nil {
+		t.Fatal(err)
+	}
+	text := Render(sp)
+	if !strings.Contains(text, "tls manual") || !strings.Contains(text, `certificate "/etc/lotus/certs/shop.example.com/fullchain.pem"`) || !strings.Contains(text, `certificate_key "`) {
+		t.Fatalf("render:\n%s", text)
+	}
+	back, ok := Parse(text)
+	if !ok || back.Certificate != sp.Certificate || back.CertificateKey != sp.CertificateKey || back.TLS != "manual" {
+		t.Fatalf("parse: %v %+v", ok, back)
+	}
+	// Without the files it is refused with a way forward; other modes drop stale paths; odd paths are refused.
+	if err := Validate(Normalize(Spec{Name: "a.example.com", Root: "/var/www/a", TLS: "manual"})); err == nil || !strings.Contains(err.Error(), "SSL") {
+		t.Errorf("manual without files: %v", err)
+	}
+	if got := Normalize(Spec{Name: "a.example.com", TLS: "automatic", Certificate: "/x.pem", CertificateKey: "/y.pem"}); got.Certificate != "" || got.CertificateKey != "" {
+		t.Errorf("stale paths kept: %+v", got)
+	}
+	if err := Validate(Normalize(Spec{Name: "a.example.com", Root: "/var/www/a", TLS: "manual", Certificate: "relative.pem", CertificateKey: "/k.pem"})); err == nil {
+		t.Error("a relative path was accepted")
+	}
+}

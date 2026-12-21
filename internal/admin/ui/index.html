@@ -124,6 +124,25 @@
     </table>
     <p class="hint">Sites made here or with <code>lotus site add</code> can be changed here. A site written by hand, or in the main configuration file, is shown on the Dashboard and stays as you wrote it.</p>
 
+    <div id="site-ssl" class="card form" hidden>
+      <h2 id="ssl-title">SSL</h2>
+      <p id="ssl-state"></p>
+      <div class="actions"><button id="ssl-renew" class="btn" type="button" hidden>Renew the certificate now</button></div>
+      <form id="ssl-form" autocomplete="off" hidden>
+        <h3>Install a certificate of your own</h3>
+        <p class="hint">For a certificate you bought or got elsewhere. Paste the certificate (then the chain, if you have one) and the private key, both as PEM text. The key must not have a password. It is kept on this server only, readable by the LOTUS service only, and never shown again. Your own certificate is not renewed by LOTUS: install a new one before it ends. To go back to automatic certificates, edit the site and set TLS to Automatic.</p>
+        <label for="ssl-cert">Certificate (and chain)</label>
+        <textarea id="ssl-cert" rows="6" spellcheck="false" autocapitalize="off" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+        <label for="ssl-key">Private key</label>
+        <textarea id="ssl-key" rows="6" spellcheck="false" autocapitalize="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+        <div id="ssl-errors" class="error" role="alert" hidden></div>
+        <div class="actions">
+          <button id="ssl-install" class="btn" type="submit">Install the certificate</button>
+        </div>
+      </form>
+      <div class="actions"><button id="ssl-close" class="btn btn-quiet" type="button">Close</button></div>
+    </div>
+
     <form id="site-form" class="card form" hidden>
       <h2 id="site-form-title">Add a site</h2>
       <label for="f-template">Type of site</label>
@@ -183,6 +202,7 @@
       <select id="f-tls">
         <option value="off">Off (plain HTTP)</option>
         <option value="automatic">Automatic (certificate from ACME; needs an HTTPS listener)</option>
+        <option value="manual">Own certificate (install it with the SSL button of the site)</option>
       </select>
       <details class="advanced">
         <summary>Advanced settings</summary>
@@ -657,6 +677,25 @@
       <button id="server-restart" class="btn btn-danger" type="button" hidden>Restart LOTUS</button>
       <p id="restart-manual" class="hint" hidden>This LOTUS was not started by a service manager, so nothing would start it again. Restart it by hand: Windows: Start Menu, Restart LOTUS, or <code>Restart-Service LOTUS</code> in an Administrator shell; Linux: <code>systemctl restart lotus</code>.</p>
     </div>
+    <div class="card form" id="pcert-card" data-admin>
+      <h2>Panel certificate</h2>
+      <p id="pcert-state"></p>
+      <form id="pcert-form" autocomplete="off">
+        <label for="pc-domain">Domain name of this server <span class="muted">(its DNS record must point to this server, such as panel.example.com)</span></label>
+        <input id="pc-domain" type="text" required maxlength="253" spellcheck="false" autocapitalize="off" placeholder="panel.example.com">
+        <div id="pc-email-row">
+          <label for="pc-email">Contact e-mail <span class="muted">(the certificate authority sends expiry warnings here)</span></label>
+          <input id="pc-email" type="email" maxlength="254" spellcheck="false" autocapitalize="off">
+        </div>
+        <div id="pcert-errors" class="error" role="alert" hidden></div>
+        <div class="actions">
+          <button id="pcert-save" class="btn" type="submit">Get a trusted certificate</button>
+          <button id="pcert-remove" class="btn btn-danger" type="button" hidden>Go back to the self-signed certificate</button>
+        </div>
+      </form>
+      <div id="pcert-after" class="notice" hidden></div>
+      <p class="hint">Today the panel at this address uses a certificate LOTUS made itself, so browsers warn. With a domain, LOTUS gets and renews a free Let's Encrypt certificate and visits by that name show no warning. Needs ports 80 and 443 open in the firewall; if the server has no HTTPS setup yet, this makes one (HTTP on 80, HTTPS on 443). After saving, restart LOTUS once (Restart in the sidebar); the certificate arrives within a minute. Visits by IP address keep the self-signed certificate.</p>
+    </div>
     <div class="card form" id="https-card" data-admin>
       <h2>HTTPS</h2>
       <p id="https-state"></p>
@@ -666,6 +705,7 @@
         <label for="h-https">HTTPS address</label>
         <input id="h-https" type="text" required maxlength="100" value="0.0.0.0:443" spellcheck="false">
         <label class="check"><input id="h-http-on" type="checkbox" checked> Also listen on plain HTTP, port 80 <span class="muted">(needed for the HTTP-01 check)</span></label>
+        <label class="check"><input id="h-http3" type="checkbox" checked> Also offer HTTP/3 <span class="muted">(faster for browsers; needs UDP port 443 open in the firewall, as well as TCP)</span></label>
         <label class="check"><input id="h-staging" type="checkbox" checked> Use the test certificate authority first <span class="muted">(browsers don't trust its certificates; untick for real ones)</span></label>
         <div id="https-errors" class="error" role="alert" hidden></div>
         <div class="actions">

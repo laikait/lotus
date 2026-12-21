@@ -43,9 +43,15 @@ type PHPPoolSpec struct {
 // HTTPSSpec is what the HTTPS wizard writes: automatic certificates and the listeners they need.
 type HTTPSSpec struct {
 	Email   string `json:"email"`
-	HTTPS   string `json:"https"`          // address of the HTTPS listener, such as 0.0.0.0:443
-	HTTP    string `json:"http,omitempty"` // address of a plain HTTP listener (HTTP-01 challenges); "" for none
-	Staging bool   `json:"staging"`        // use the test CA
+	HTTPS   string `json:"https"`           // address of the HTTPS listener, such as 0.0.0.0:443
+	HTTP    string `json:"http,omitempty"`  // address of a plain HTTP listener (HTTP-01 challenges); "" for none
+	Staging bool   `json:"staging"`         // use the test CA
+	HTTP3   bool   `json:"http3,omitempty"` // also HTTP/3 (QUIC over UDP) on the HTTPS address
+	// KeepHTTP and KeepHTTPS: a listener that was not made here (the package's, or one from the Listeners page) already
+	// binds that address, so no listener is written for it: a second one on the same address would make the
+	// configuration invalid. The admin sets them when it saves.
+	KeepHTTP  bool `json:"keep_http,omitempty"`
+	KeepHTTPS bool `json:"keep_https,omitempty"`
 }
 
 // ListenerSpec is one listener made on the Listeners page: where the server accepts connections.
@@ -379,10 +385,16 @@ func RenderServer(sp ServerSpec) string {
 		b.WriteString("}\n")
 	}
 	if h := sp.HTTPS; h != nil {
-		if h.HTTP != "" {
+		if h.HTTP != "" && !h.KeepHTTP {
 			fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n}\n", HTTPListener, h.HTTP)
 		}
-		fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n    protocol https\n}\n", HTTPSListener, h.HTTPS)
+		if !h.KeepHTTPS {
+			fmt.Fprintf(&b, "\nlisten %q {\n    address %q\n    protocol https\n", HTTPSListener, h.HTTPS)
+			if h.HTTP3 {
+				b.WriteString("    http3 true\n")
+			}
+			b.WriteString("}\n")
+		}
 	}
 	renderUpstreams(&b, sp.Upstreams)
 	renderCaches(&b, sp.Caches)

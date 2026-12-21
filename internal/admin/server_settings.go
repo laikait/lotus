@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"net"
 	"net/http"
 
 	"github.com/laikait/lotus/internal/sitefile"
@@ -146,8 +147,45 @@ func (s *Server) httpsSave(w http.ResponseWriter, r *http.Request, sess *session
 	if !ok {
 		return
 	}
+	s.markExistingListeners(&body)
+	if body.HTTP3 && body.KeepHTTPS {
+		writeError(w, http.StatusBadRequest, "an HTTPS listener that was made elsewhere already uses that address: turn HTTP/3 on for it on the Listeners page")
+		return
+	}
 	sp.HTTPS = &body
 	s.saveServer(w, r, sess, "https saved", "https", sp)
+}
+
+// markExistingListeners tells the HTTPS setup which of its addresses a listener that is not its own already binds (the
+// package makes one on port 80; the Listeners page makes others), so the setup does not write a second listener there.
+func (s *Server) markExistingListeners(h *sitefile.HTTPSSpec) {
+	listeners, _, _, _ := s.opts.Sites.Running()
+	h.KeepHTTP, h.KeepHTTPS = false, false
+	for _, l := range listeners {
+		if l.Name == sitefile.HTTPListener || l.Name == sitefile.HTTPSListener {
+			continue
+		}
+		if h.HTTP != "" && !l.HTTPS && sameBind(l.Address, h.HTTP) {
+			h.KeepHTTP = true
+		}
+		if l.HTTPS && sameBind(l.Address, h.HTTPS) {
+			h.KeepHTTPS = true
+		}
+	}
+}
+
+// sameBind: the two addresses take the same socket (the same text, or the same port on "every address").
+func sameBind(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ha, pa, e1 := net.SplitHostPort(a)
+	hb, pb, e2 := net.SplitHostPort(b)
+	if e1 != nil || e2 != nil || pa != pb {
+		return false
+	}
+	any := func(h string) bool { return h == "" || h == "0.0.0.0" || h == "::" }
+	return any(ha) && any(hb)
 }
 
 func (s *Server) httpsDelete(w http.ResponseWriter, r *http.Request, sess *session) {

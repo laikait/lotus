@@ -23,7 +23,7 @@ func TestPackageUnitIsTheGeneratedOne(t *testing.T) {
 
 func TestUnitLetsTheAdminSaveTheConfiguration(t *testing.T) {
 	u := systemdUnit(serviceParams{User: "lotus", Binary: "/usr/bin/lotus", Config: "/srv/lotus/main.conf"})
-	if !strings.Contains(u, "ReadWritePaths=/srv/lotus\n") {
+	if !strings.Contains(u, "ReadWritePaths=/srv/lotus -/var/www\n") {
 		t.Errorf("the configuration folder is not writable for the service:\n%s", u)
 	}
 }

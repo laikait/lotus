@@ -217,6 +217,9 @@ func render(sp Spec) string {
 		fmt.Fprintf(&b, "    index %s\n", quoteList(sp.Index))
 	}
 	fmt.Fprintf(&b, "    tls %s\n", sp.TLS)
+	if sp.TLS == "manual" {
+		fmt.Fprintf(&b, "    certificate %q\n    certificate_key %q\n", sp.Certificate, sp.CertificateKey)
+	}
 	if len(sp.Listeners) > 0 {
 		fmt.Fprintf(&b, "    listeners %s\n", quoteList(sp.Listeners))
 	}

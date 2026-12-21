@@ -77,6 +77,17 @@ else
     done
 fi
 
+# The web admin makes the web directory of a new site (/var/www/<site>) as the service account. /var/www belongs to root
+# on most systems, so give that one account the right to make folders there: an ACL entry for `lotus` only (the owner,
+# the group and everybody else keep what they had; other folders in /var/www stay as they are). Without setfacl, or on
+# a file system without ACLs, nothing changes and the admin explains how to make a folder by hand.
+if command -v setfacl >/dev/null 2>&1; then
+    [ -e /var/www ] || mkdir -p /var/www 2>/dev/null || true
+    if [ -d /var/www ] && [ ! -L /var/www ]; then
+        setfacl -m u:lotus:rwx /var/www >/dev/null 2>&1 || echo "LOTUS: could not allow the service account to make folders in /var/www; make a site's folder by hand: sudo mkdir -p /var/www/SITE && sudo chown lotus:lotus /var/www/SITE" >&2
+    fi
+fi
+
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     # The root helper behind "Install" on the web admin's PHP page (on every install and upgrade: older versions had none).

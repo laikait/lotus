@@ -23,6 +23,7 @@ type fakeBackend struct {
 	purged   []control.CachePurgeParams
 	renewed  []string
 	renewErr *control.Error // when set, CertRenew refuses
+	certs    []control.Certificate
 	stops    int
 	reopened int
 }
@@ -33,7 +34,7 @@ func (f *fakeBackend) Status() control.Status {
 func (f *fakeBackend) Health() control.Health { return control.Health{Status: "ok"} }
 func (f *fakeBackend) Sites() []control.Site  { return []control.Site{{Name: "example.com"}} }
 func (f *fakeBackend) Certificates() []control.Certificate {
-	return nil
+	return f.certs
 }
 func (f *fakeBackend) CacheStatus(string) ([]control.CacheZone, *control.Error) {
 	return []control.CacheZone{{Zone: "images", Entries: 3, Hits: 10}}, nil

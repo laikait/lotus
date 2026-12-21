@@ -14,6 +14,10 @@ vendor: Laika IT
 homepage: https://github.com/laikait/lotus
 license: LOTUS Licence 1.0
 
+# setfacl lets the post-install script give the service account the right to make web directories in /var/www.
+recommends:
+  - acl
+
 contents:
   - src: dist/pkg/lotus
     dst: /usr/bin/lotus

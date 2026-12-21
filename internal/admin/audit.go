@@ -42,9 +42,12 @@ var changeEvents = map[string]string{
 	"DELETE /v1/cache-zones/{name}":           "cache.zone_delete",
 	"PUT /v1/https":                           "https.save",
 	"DELETE /v1/https":                        "https.delete",
+	"PUT /v1/panel-cert":                      "panel_cert.save",
+	"DELETE /v1/panel-cert":                   "panel_cert.delete",
 	"POST /v1/site-files":                     "site.add",
 	"PUT /v1/site-files/{name}":               "site.update",
 	"DELETE /v1/site-files/{name}":            "site.delete",
+	"PUT /v1/site-files/{name}/certificate":   "site.certificate_install",
 }
 
 // notAudited are the POST routes that change nothing (or are recorded elsewhere).

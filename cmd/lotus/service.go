@@ -133,11 +133,13 @@ LogsDirectory=lotus
 
 # Hardening. Everything is read-only except the paths above and the folder of the
 # configuration (the web admin saves its settings and sites there). Add the document
-# roots and log directories your sites write to with ReadWritePaths=.
+# roots and log directories your sites write to with ReadWritePaths=. /var/www is
+# included (the "-" means: ignore it when it does not exist), so the web admin can
+# make the web directory of a new site; Unix permissions still decide where.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=%[4]s
+ReadWritePaths=%[4]s -/var/www
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true

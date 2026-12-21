@@ -38,7 +38,10 @@ type Spec struct {
 	Aliases []string `json:"aliases"`
 	Root    string   `json:"root"`
 	Index   []string `json:"index"`
-	TLS     string   `json:"tls"` // "off" or "automatic"
+	TLS     string   `json:"tls"` // "off", "automatic" or "manual" (a certificate you installed)
+	// Certificate and CertificateKey are the files of a manual certificate (the SSL panel of the Sites page writes them).
+	Certificate    string `json:"certificate,omitempty"`
+	CertificateKey string `json:"certificate_key,omitempty"`
 
 	// Spec version 2: the template and the settings of the Advanced section. All are optional.
 	Template        string            `json:"template,omitempty"`         // static (default), php, wordpress, laravel, proxy
@@ -148,6 +151,11 @@ func Normalize(sp Spec) Spec {
 	if sp.TLS == "" {
 		sp.TLS = "off"
 	}
+	sp.Certificate = strings.ReplaceAll(strings.TrimSpace(sp.Certificate), `\`, "/")
+	sp.CertificateKey = strings.ReplaceAll(strings.TrimSpace(sp.CertificateKey), `\`, "/")
+	if sp.TLS != "manual" {
+		sp.Certificate, sp.CertificateKey = "", ""
+	}
 	normalizeSettings(&sp)
 	return sp
 }
@@ -194,8 +202,19 @@ func Validate(sp Spec) error {
 			return fmt.Errorf("index file %q: use a file name without a folder", f)
 		}
 	}
-	if sp.TLS != "off" && sp.TLS != "automatic" {
-		return errors.New(`tls must be "off" or "automatic"`)
+	switch sp.TLS {
+	case "off", "automatic":
+	case "manual":
+		if sp.Certificate == "" || sp.CertificateKey == "" {
+			return errors.New("an own certificate is not installed for this site yet: paste it with the SSL button of the site, or choose Automatic or Off")
+		}
+		for _, f := range []string{sp.Certificate, sp.CertificateKey} {
+			if !certPathRe.MatchString(f) {
+				return fmt.Errorf("certificate file %q: use an absolute path without quotes or control characters", f)
+			}
+		}
+	default:
+		return errors.New(`tls must be "off", "automatic" or "manual"`)
 	}
 	return validateSettings(sp)
 }
@@ -280,6 +299,10 @@ func parseLegacy(text string) (sp Spec, ok bool) {
 			sp.Root = root
 		case state == 1 && strings.HasPrefix(line, "tls "):
 			sp.TLS = strings.TrimPrefix(line, "tls ")
+		case state == 1 && strings.HasPrefix(line, "certificate "):
+			sp.Certificate, _ = unquote(strings.TrimPrefix(line, "certificate "))
+		case state == 1 && strings.HasPrefix(line, "certificate_key "):
+			sp.CertificateKey, _ = unquote(strings.TrimPrefix(line, "certificate_key "))
 		default:
 			return Spec{}, false
 		}
@@ -362,7 +385,10 @@ func (s *Store) Add(sp Spec, createRoot bool) (Spec, error) {
 		return sp, err
 	}
 	if createRoot {
-		makeRoot(sp)
+		if err := makeRoot(sp); err != nil {
+			_ = os.Remove(file) // the site was not made: leave no file for a folder that is not there
+			return sp, &ValidationError{Msg: err.Error()}
+		}
 	}
 	return sp, nil
 }
@@ -474,23 +500,26 @@ func (s *Store) write(file, text string, old []byte) error {
 }
 
 // makeRoot makes the web directory and, if it has no index page, a sample one. A proxy site has no files.
-func makeRoot(sp Spec) {
+// The folder failing is an error the person must hear about (the service may not be allowed to write there: a
+// systemd unit that makes the file system read-only, a parent folder owned by root); a sample page that can't be
+// written is not.
+func makeRoot(sp Spec) error {
 	if sp.Template == "proxy" {
-		return
+		return nil
 	}
 	dir := filepath.FromSlash(DocRoot(sp))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
+		return fmt.Errorf("the web directory %s could not be made (%s). LOTUS runs with limited rights and may write only where its service allows; make the folder yourself (Linux: sudo mkdir -p %s && sudo chown lotus:lotus %s), or untick \"Create the web directory\" and point to a folder that exists", dir, reason(err), dir, dir)
 	}
 	if isPHP(sp.Template) {
 		if oneOf(sp.Template, "wordpress", "drupal", "joomla") {
-			return // the person puts the application here
+			return nil // the person puts the application here
 		}
 		page := filepath.Join(dir, "index.php")
 		if _, err := os.Stat(page); err != nil {
 			_ = os.WriteFile(page, []byte(WelcomePage(WelcomeSite, sp.Name, true)), 0o644)
 		}
-		return
+		return nil
 	}
 	for _, name := range sp.Index {
 		if name != "index.html" {
@@ -501,4 +530,22 @@ func makeRoot(sp Spec) {
 			_ = os.WriteFile(page, []byte(WelcomePage(WelcomeSite, sp.Name, false)), 0o644)
 		}
 	}
+	return nil
+}
+
+// reason is the part of a file error a person can use: "permission denied", "read-only file system".
+func reason(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// certPathRe: an absolute path (Unix, or a Windows drive) with no quote, backslash or control character.
+var certPathRe = regexp.MustCompile(`^(/|[A-Za-z]:/)[^"\\\x00-\x1f]*$`)
+
+// CertDir is where the certificate files of the site called name are kept: certs/<name> beside the main configuration.
+func (s *Store) CertDir(name string) string {
+	return filepath.Join(filepath.Dir(s.Config), "certs", name)
 }

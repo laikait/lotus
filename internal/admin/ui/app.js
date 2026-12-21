@@ -7,6 +7,7 @@
   var role = "";
   var view = "dashboard";
   var editing = null; // the name of the site being edited, or null when adding
+  var editingSite = null; // its spec (the files of an own certificate travel with it)
 
   function el(tag, text, cls) {
     var e = document.createElement(tag);
@@ -295,7 +296,9 @@
   };
 
   function loadSites() {
-    return api("GET", "/v1/site-files").then(function (d) {
+    return Promise.all([api("GET", "/v1/site-files"), api("GET", "/v1/certs").catch(function () { return []; })]).then(function (both) {
+      var d = both[0], certInfo = {};
+      (both[1] || []).forEach(function (c) { (c.domains || []).forEach(function (n) { certInfo[n] = c; }); if (c.site) certInfo[c.site] = c; });
       defaultRoot = d.default_root || "";
       phpBackends = d.php_backends || [];
       phpLabels = d.php_labels || {};
@@ -327,8 +330,12 @@
           tr.appendChild(el("td", (s.aliases || []).join(", ") || "-"));
           tr.appendChild(el("td", s.template === "proxy" ? (s.proxy_group ? "group " + s.proxy_group : s.proxy_url) : s.root));
           tr.appendChild(el("td", (s.index || []).join(", ")));
-          tr.appendChild(el("td", s.tls));
+          tr.appendChild(el("td", tlsLabel(s, certInfo[s.name])));
           var act = el("td"), box = el("div", null, "row-actions");
+          var ssl = el("button", "SSL", "btn btn-quiet");
+          ssl.type = "button"; ssl.title = "Certificate of " + s.name; ssl.setAttribute("aria-label", "Certificate of " + s.name);
+          ssl.addEventListener("click", function () { openSSL(s); });
+          box.appendChild(ssl);
           if (admin) {
             var edit = el("button", "Edit", "btn btn-quiet");
             edit.type = "button"; edit.title = "Edit " + s.name; edit.setAttribute("aria-label", "Edit " + s.name);
@@ -344,6 +351,65 @@
       });
     }).catch(failed);
   }
+
+  // What the TLS column says: the mode, and when the certificate ends when LOTUS holds one.
+  function tlsLabel(s, c) {
+    if (s.tls === "off") return "off";
+    var name = s.tls === "manual" ? "own certificate" : "automatic";
+    if (!c || c.status === "pending") return name + (s.tls === "automatic" ? " (waiting for the certificate)" : "");
+    var until = c.not_after ? " until " + new Date(c.not_after).toLocaleDateString() : "";
+    return name + until + (c.status === "expired" ? " (expired)" : c.status === "expiring" ? " (ends soon)" : "");
+  }
+
+  // The SSL panel of one site: its certificate, a Renew button for an automatic one, and a form for an own one.
+  var sslSite = null;
+  function openSSL(site) {
+    sslSite = site;
+    var card = $("site-ssl"), admin = role === "admin";
+    $("ssl-title").textContent = "SSL: " + site.name;
+    $("ssl-state").textContent = "Reading...";
+    $("ssl-renew").hidden = true; $("ssl-form").hidden = !admin; $("ssl-errors").hidden = true;
+    $("ssl-cert").value = ""; $("ssl-key").value = "";
+    card.hidden = false;
+    card.scrollIntoView({ block: "nearest" });
+    api("GET", "/v1/site-files/" + encodeURIComponent(site.name) + "/ssl").then(function (d) {
+      var until = d.not_after ? " It ends on " + new Date(d.not_after).toLocaleDateString() + "." : "";
+      var text;
+      if (d.mode === "off") text = "This site is served without TLS (plain HTTP). Set TLS to Automatic on the site's Edit form to get a free certificate, or install your own below.";
+      else if (d.mode === "manual") text = d.found ? "This site uses a certificate you installed" + (d.issuer ? " (issued by " + d.issuer + ")" : "") + "." + until + " LOTUS does not renew it: install a new one before it ends." : "This site is set to use a certificate you installed, but LOTUS does not hold one yet. Install it below.";
+      else text = d.found && d.status !== "pending" ? "LOTUS got a certificate for this site" + (d.issuer ? " from " + d.issuer : "") + "." + until + " It renews by itself about a month before the end." : "LOTUS has no certificate for this site yet. It asks the authority when the site is first visited over HTTPS, and needs the site's name to point to this server with ports 80 and 443 open. If that is all in place, press Renew.";
+      if (d.status === "expired") text += " The certificate has ended.";
+      $("ssl-state").textContent = text;
+      $("ssl-renew").hidden = !(admin && d.mode === "automatic");
+      $("ssl-renew").dataset.name = d.renew_name || site.name;
+    }).catch(function (e) { if (e.status === 401) { signedOut(); return; } $("ssl-state").textContent = e.message; });
+  }
+  $("ssl-close").addEventListener("click", function () { $("site-ssl").hidden = true; sslSite = null; });
+  $("ssl-renew").addEventListener("click", function () {
+    var btn = $("ssl-renew"), name = btn.dataset.name;
+    ask("Ask the certificate authority for a new certificate for " + name + " now? It can take up to a minute.", "Renew", false).then(function (yes) {
+      if (!yes) return;
+      btn.disabled = true; btn.textContent = "Renewing...";
+      api("POST", "/v1/certs/renew", { domain: name })
+        .then(function () { toast("Certificate for " + name + " renewed."); return loadSites().then(function () { if (sslSite) openSSL(sslSite); }); })
+        .catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); })
+        .then(function () { btn.disabled = false; btn.textContent = "Renew the certificate now"; });
+    });
+  });
+  $("ssl-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    if (!sslSite) return;
+    var btn = $("ssl-install"), box = $("ssl-errors"), site = sslSite;
+    btn.disabled = true; box.hidden = true;
+    api("PUT", "/v1/site-files/" + encodeURIComponent(site.name) + "/certificate", { certificate: $("ssl-cert").value, key: $("ssl-key").value }).then(function () {
+      $("ssl-cert").value = ""; $("ssl-key").value = "";
+      toast("Certificate installed and loaded.");
+      return loadSites().then(function () { openSSL(Object.assign({}, site, { tls: "manual" })); });
+    }).catch(function (e) {
+      if (e.status === 401) { signedOut(); return; }
+      box.replaceChildren(); box.appendChild(el("div", e.message)); box.hidden = false;
+    }).then(function () { btn.disabled = false; });
+  });
 
   function showErrors(e) {
     var box = $("site-errors");
@@ -362,6 +428,7 @@
 
   function openForm(site) {
     editing = site ? site.name : null;
+    editingSite = site || null;
     $("site-form-title").textContent = site ? "Edit " + site.name : "Add a site";
     $("f-name").value = site ? site.name : "";
     $("f-name").readOnly = !!site;
@@ -524,6 +591,7 @@
     body.name = $("f-name").value.trim(); body.aliases = splitList($("f-aliases").value);
     body.root = $("f-template").value === "proxy" ? "" : $("f-root").value.trim();
     body.index = splitList($("f-index").value); body.tls = $("f-tls").value;
+    if (body.tls === "manual" && editingSite) { body.certificate = editingSite.certificate || ""; body.certificate_key = editingSite.certificate_key || ""; }
     var req;
     if (editing) {
       delete body.name;
@@ -1995,7 +2063,9 @@
     $("restart-card").hidden = !admin;
     showRestartCard();
     $("https-card").hidden = !admin;
+    $("pcert-card").hidden = !admin;
     if (!admin) return Promise.resolve();
+    loadPanelCert();
     return api("GET", "/v1/https").then(function (d) {
       var state = $("https-state"), s = d.spec;
       $("https-after").hidden = true;
@@ -2003,23 +2073,73 @@
       if (s) {
         state.textContent = "Set up here: certificates are requested automatically (" + (s.staging ? "test authority" : "real authority") + "). Listeners in the files: " + listeners + ".";
         $("h-email").value = s.email; $("h-https").value = s.https;
-        $("h-http-on").checked = !!s.http; $("h-staging").checked = !!s.staging;
+        $("h-http-on").checked = !!s.http; $("h-staging").checked = !!s.staging; $("h-http3").checked = !!s.http3;
       } else if (d.acme) {
         state.textContent = "Automatic certificates are already set up in a configuration file on the server (contact " + d.acme_email + "). Listeners: " + listeners + ". They are changed in that file, not here.";
       } else {
         state.textContent = "Not set up. Listeners in the files: " + listeners + ".";
       }
       var blocked = !d.editable || (!s && d.acme);
-      ["h-email", "h-https", "h-http-on", "h-staging", "https-save"].forEach(function (id) { $(id).disabled = blocked; });
+      ["h-email", "h-https", "h-http-on", "h-http3", "h-staging", "https-save"].forEach(function (id) { $(id).disabled = blocked; });
       $("https-remove").hidden = !s;
       if (!d.editable) state.textContent += " The file sites.d/00-lotus-server.conf was changed by hand, so it can't be changed here.";
     }).catch(failed);
   }
 
+  // The panel's own certificate: the domain name of the Settings page plus what it needs, in one button.
+  function loadPanelCert() {
+    api("GET", "/v1/panel-cert").then(function (d) {
+      var state = $("pcert-state"), c = d.certificate;
+      $("pcert-after").hidden = true;
+      $("pc-email-row").hidden = d.acme;
+      $("pc-email").required = !d.acme;
+      if (d.domain) $("pc-domain").value = d.domain;
+      if (!d.domain) state.textContent = "The panel uses a self-signed certificate: browsers warn about it.";
+      else if (c && c.status !== "pending") state.textContent = "https://" + d.domain + ":" + (d.address.split(":").pop()) + " has a trusted certificate from " + (c.issuer || "the authority") + (c.not_after ? ", valid until " + new Date(c.not_after).toLocaleDateString() : "") + ". LOTUS renews it by itself.";
+      else state.textContent = "The domain " + d.domain + " is set, but LOTUS holds no certificate for it yet. If you have not restarted LOTUS since saving, restart it now (Restart in the sidebar); the certificate then arrives within a minute, if the domain points to this server and ports 80 and 443 are open.";
+      ["pc-domain", "pc-email", "pcert-save"].forEach(function (id) { $(id).disabled = !d.editable; });
+      $("pcert-remove").hidden = !d.editable || !d.domain;
+      if (!d.editable) state.textContent += " It can't be changed here: " + d.why + ".";
+    }).catch(function (e) { if (e.status === 401) { signedOut(); return; } $("pcert-state").textContent = e.message; });
+  }
+
+  $("pcert-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var btn = $("pcert-save"), box = $("pcert-errors");
+    btn.disabled = true; box.hidden = true; $("pcert-after").hidden = true;
+    api("PUT", "/v1/panel-cert", { domain: $("pc-domain").value.trim(), email: $("pc-email").value.trim() }).then(function (r) {
+      var n = $("pcert-after");
+      n.textContent = r.restart_required ? "Saved. Restart LOTUS now (Restart in the sidebar): the panel asks the authority for the certificate when it starts, and https://" + $("pc-domain").value.trim() + ":7080 then shows no warning. The domain must point to this server and ports 80 and 443 must be open." : "Saved and loaded.";
+      n.hidden = false;
+      if (r.restart_required) toast("Saved. Restart LOTUS to get the certificate. Use Restart in the sidebar.", "warn", 12000);
+      refreshBanner();
+      loadPanelCert();
+    }).catch(function (e) {
+      if (e.status === 401) { signedOut(); return; }
+      box.replaceChildren();
+      box.appendChild(el("div", e.message));
+      var list = e.data && e.data.diagnostics;
+      if (Array.isArray(list)) list.slice(0, 6).forEach(function (d) { box.appendChild(el("div", (d.where ? d.where + ": " : "") + d.message)); });
+      box.hidden = false;
+    }).then(function () { btn.disabled = false; });
+  });
+
+  $("pcert-remove").addEventListener("click", function () {
+    ask("Stop using a domain certificate for the panel? It goes back to the self-signed certificate (browsers warn). Takes effect after a restart.", "Go back").then(function (yes) {
+      if (!yes) return;
+      api("DELETE", "/v1/panel-cert").then(function () {
+        $("pc-domain").value = "";
+        toast("Saved. Restart LOTUS to finish. Use Restart in the sidebar.", "warn", 12000);
+        refreshBanner();
+        loadPanelCert();
+      }).catch(function (e) { if (e.status === 401) { signedOut(); return; } toast(e.message, "bad"); });
+    });
+  });
+
   $("https-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var btn = $("https-save");
-    var body = { email: $("h-email").value.trim(), https: $("h-https").value.trim(), http: $("h-http-on").checked ? "0.0.0.0:80" : "", staging: $("h-staging").checked };
+    var body = { email: $("h-email").value.trim(), https: $("h-https").value.trim(), http: $("h-http-on").checked ? "0.0.0.0:80" : "", staging: $("h-staging").checked, http3: $("h-http3").checked };
     btn.disabled = true; $("https-errors").hidden = true; $("https-after").hidden = true;
     api("PUT", "/v1/https", body).then(function (r) {
       if (r.restart_required) showHTTPSAfter("Saved. These settings (how certificates are obtained) need a restart of the service: restart LOTUS (Windows: Start Menu, Restart LOTUS, or Restart-Service LOTUS in an Administrator shell; Linux: systemctl restart lotus). The admin page is unavailable for a moment. The listeners themselves are already applied.");

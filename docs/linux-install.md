@@ -125,7 +125,7 @@ journalctl -u lotus -f                # the log
 ReadWritePaths=/var/www/example.com/uploads
 ```
 
-The unit also lets the service write `/etc/lotus`, so the web admin can save. (A unit made by an older LOTUS lacks that line: run `sudo lotus service install --force`.)
+The unit also lets the service write `/etc/lotus`, so the web admin can save. It also lets the service write under `/var/www` (the `-` in front means "ignore it when the folder is missing"), and the package gives the `lotus` account the right to make folders there with an ACL entry (`setfacl -m u:lotus:rwx /var/www`; the `acl` package is recommended): that is what lets **Add a site** make `/var/www/<site>` with its sample page. Without setfacl, or when the panel says the web directory could not be made, make the folder yourself: `sudo mkdir -p /var/www/SITE && sudo chown lotus:lotus /var/www/SITE`. (A unit made by an older LOTUS lacks that line: run `sudo lotus service install --force`.)
 
 The **Restart** button of the web admin works under systemd (the process exits with code 11 and systemd starts it again).
 
