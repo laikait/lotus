@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -94,10 +95,21 @@ func serviceInstallLinux(p serviceParams, force bool, stdout, stderr io.Writer) 
 		return exitRuntime
 	}
 	fmt.Fprintf(stdout, "wrote %s\n", systemdPath)
+	// The root helper that lets the web admin install PHP packages (the service itself never runs as root).
+	for _, f := range []struct{ path, text string }{
+		{filepath.Join(filepath.Dir(systemdPath), "lotus-php-install.path"), phpHelperPathUnit()},
+		{filepath.Join(filepath.Dir(systemdPath), "lotus-php-install.service"), phpHelperServiceUnit(p.Binary)},
+	} {
+		if err := os.WriteFile(f.path, []byte(f.text), 0o644); err != nil {
+			fmt.Fprintf(stderr, "lotus: %v\n", err)
+			return exitRuntime
+		}
+		fmt.Fprintf(stdout, "wrote %s\n", f.path)
+	}
 	if !strings.HasPrefix(p.User, "root") {
 		fmt.Fprintf(stdout, "create the account if it does not exist:  useradd --system --no-create-home --shell /usr/sbin/nologin %s\n", p.User)
 	}
-	fmt.Fprintln(stdout, "then:  systemctl daemon-reload && systemctl enable --now lotus")
+	fmt.Fprintln(stdout, "then:  systemctl daemon-reload && systemctl enable --now lotus lotus-php-install.path")
 	return exitOK
 }
 
@@ -106,6 +118,9 @@ func serviceUninstallLinux(stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "lotus: %v\n", err)
 		return exitNotFound
 	}
-	fmt.Fprintf(stdout, "removed %s\nthen:  systemctl daemon-reload   (stop the service first with: systemctl disable --now lotus)\n", systemdPath)
+	for _, extra := range []string{filepath.Join(filepath.Dir(systemdPath), "lotus-php-install.path"), filepath.Join(filepath.Dir(systemdPath), "lotus-php-install.service")} {
+		_ = os.Remove(extra)
+	}
+	fmt.Fprintf(stdout, "removed %s\nthen:  systemctl daemon-reload   (stop the service first with: systemctl disable --now lotus lotus-php-install.path)\n", systemdPath)
 	return exitOK
 }

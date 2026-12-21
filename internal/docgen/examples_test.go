@@ -105,6 +105,10 @@ func wrap(ctx schema.Context, example string) string {
 		// An example that names the https listener "secure" gets it (other examples must not be attached to it).
 		b.WriteString("    listen \"secure\" {\n        address \"127.0.0.1:8443\"\n        protocol https\n    }\n")
 	}
+	if ctx == schema.CtxAdmin && strings.Contains(example, "domain ") {
+		// The admin's domain needs the acme block of the server.
+		b.WriteString("    tls {\n        acme {\n            email \"admin@example.com\"\n        }\n    }\n")
+	}
 	depth := 1
 	// chain[0] is the server itself, already open.
 	for _, c := range chain[1:] {

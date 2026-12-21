@@ -18,6 +18,7 @@ var changeEvents = map[string]string{
 	"POST /v1/cache/purge":                    "cache.purge",
 	"POST /v1/php-versions":                   "php.install",
 	"POST /v1/php-versions/use":               "php.use",
+	"POST /v1/php-repo":                       "php.repo_add",
 	"DELETE /v1/php-versions/{version}":       "php.remove",
 	"POST /v1/php-versions/{version}/ioncube": "php.ioncube_change",
 	"PUT /v1/php-versions/{version}/ini":      "php.ini_update",

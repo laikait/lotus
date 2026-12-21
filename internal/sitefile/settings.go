@@ -74,6 +74,7 @@ type AdminSpec struct {
 	Allow          []string `json:"allow,omitempty"`
 	Certificate    string   `json:"certificate,omitempty"`
 	CertificateKey string   `json:"certificate_key,omitempty"`
+	Domain         string   `json:"domain,omitempty"` // a public host name: LOTUS gets its certificate from the ACME authority
 }
 
 // MetricsSpec is the metrics block: the Prometheus endpoint.
@@ -289,6 +290,7 @@ func normalizeServerSettings(s SettingsSpec) SettingsSpec {
 		n.Allow = normalizeNetworks(n.Allow)
 		n.Certificate = strings.ReplaceAll(strings.TrimSpace(n.Certificate), `\`, "/")
 		n.CertificateKey = strings.ReplaceAll(strings.TrimSpace(n.CertificateKey), `\`, "/")
+		n.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n.Domain), "."))
 		s.Admin = &n
 	}
 	if m := s.Metrics; m != nil {
@@ -447,6 +449,14 @@ func validateServerSettings(s SettingsSpec) error {
 		if (a.Certificate == "") != (a.CertificateKey == "") {
 			return errors.New("admin: the certificate and its key go together: set both, or neither")
 		}
+		if a.Domain != "" {
+			if a.Certificate == "" {
+				return errors.New("admin: a domain needs the certificate and key files too (they are shown for visits by IP address, and until the automatic certificate is ready)")
+			}
+			if !publicHostRe.MatchString(a.Domain) || len(a.Domain) > 253 {
+				return fmt.Errorf("admin: %q is not a host name a public certificate can be issued for (use a name such as panel.example.com: no IP address, wildcard or port)", a.Domain)
+			}
+		}
 		for _, f := range []struct{ what, p string }{{"admin certificate", a.Certificate}, {"admin certificate key", a.CertificateKey}} {
 			if f.p != "" {
 				if err := checkFile(f.what, f.p); err != nil {
@@ -548,6 +558,9 @@ func renderSettings(b *strings.Builder, s SettingsSpec) {
 		}
 		if a.Certificate != "" {
 			fmt.Fprintf(b, "    certificate %q\n    certificate_key %q\n", a.Certificate, a.CertificateKey)
+		}
+		if a.Domain != "" {
+			fmt.Fprintf(b, "    domain %q\n", a.Domain)
 		}
 		if len(a.Allow) > 0 {
 			fmt.Fprintf(b, "    allow %s\n", quoteNetworks(a.Allow))
@@ -658,7 +671,7 @@ func effectiveSettings(c *model.Config) SettingsSpec {
 		}
 	}
 	if a := c.Admin; a != nil {
-		s.Admin = &AdminSpec{Address: a.Address, SessionTTL: FormatDuration(a.SessionTTL), Allow: prefixStrings(a.Allow), Certificate: a.Certificate, CertificateKey: a.CertificateKey}
+		s.Admin = &AdminSpec{Address: a.Address, SessionTTL: FormatDuration(a.SessionTTL), Allow: prefixStrings(a.Allow), Certificate: a.Certificate, CertificateKey: a.CertificateKey, Domain: a.Domain}
 	}
 	if m := c.Metrics; m != nil {
 		s.Metrics = &MetricsSpec{Address: m.Address, Path: m.Path, Allow: prefixStrings(m.Allow)} // no token: see TokenSet
@@ -686,3 +699,6 @@ func DefaultSettings() SettingsSpec {
 		Metrics: &MetricsSpec{Address: "127.0.0.1:9100", Path: "/metrics"},
 	}
 }
+
+// publicHostRe is a host name a public CA can issue for: at least two labels, a top label that is not all digits.
+var publicHostRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)

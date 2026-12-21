@@ -1,0 +1,14 @@
+[Unit]
+Description=LOTUS PHP install helper (runs as root for requests from the web admin)
+Documentation=https://github.com/laikait/lotus
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/lotus php-helper
+# Progress for the web admin: a folder only root can write, which the service account may read.
+RuntimeDirectory=lotus-php-install
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Environment=DEBIAN_FRONTEND=noninteractive
+TimeoutStartSec=45min
+PrivateTmp=true

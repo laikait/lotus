@@ -25,7 +25,9 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 # The control socket is /run/lotus/control.sock (the default).
 RuntimeDirectory=lotus
 RuntimeDirectoryMode=0750
-StateDirectory=lotus
+# lotus/php-requests: where the web admin leaves its PHP install requests for the root helper (lotus-php-install.path).
+StateDirectory=lotus lotus/php-requests
+StateDirectoryMode=0750
 LogsDirectory=lotus
 
 # Hardening. Everything is read-only except the paths above and the folder of the

@@ -110,6 +110,11 @@ func (a *app) openAdmin(cfg *model.Config, in *handoff.Inherited) (io.Closer, fu
 	secure := false
 	if ad.Certificate != "" {
 		tc, err := adminTLSConfig(ad)
+		if err == nil && ad.Domain != "" {
+			domain := ad.Domain
+			// Browsers that use the domain get the automatic certificate; every other visit gets the file's.
+			tc.GetCertificate = func(h *tls.ClientHelloInfo) (*tls.Certificate, error) { return a.srv.AdminCertificate(domain, h) }
+		}
 		if err != nil {
 			ln.Close()
 			return nil, nil, err

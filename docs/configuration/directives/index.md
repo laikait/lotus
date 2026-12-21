@@ -84,6 +84,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`disk_max_entry_size`](disk_max_entry_size.md) | Largest response body that is kept on disk. | `cache` |
 | [`disk_max_size`](disk_max_size.md) | Most disk space the zone's files may use. | `cache` |
 | [`dns`](dns.md) | How LOTUS publishes the DNS record for a dns-01 validation. | `acme` |
+| [`domain`](domain.md) | A public host name that points to this server (for example panel.example.com). | `admin` |
 | [`dotfiles`](dotfiles.md) | Whether files and directories whose names start with a dot (such as .git or .env) can be served. | `site` |
 | [`eab_hmac_key`](eab_hmac_key.md) | External account binding HMAC key, for CAs that require it. | `acme` |
 | [`eab_key_id`](eab_key_id.md) | External account binding key ID, for CAs that require it. | `acme` |

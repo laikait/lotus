@@ -27,3 +27,20 @@ func TestUnitLetsTheAdminSaveTheConfiguration(t *testing.T) {
 		t.Errorf("the configuration folder is not writable for the service:\n%s", u)
 	}
 }
+
+// The two units of the PHP install helper are installed by the packages from packaging/; they must be what the
+// code (and `lotus service install`) writes.
+func TestPackageHelperUnitsAreTheGeneratedOnes(t *testing.T) {
+	for file, want := range map[string]string{
+		"../../packaging/lotus-php-install.path":    phpHelperPathUnit(),
+		"../../packaging/lotus-php-install.service": phpHelperServiceUnit("/usr/bin/lotus"),
+	} {
+		got, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ReplaceAll(string(got), "\r\n", "\n") != want {
+			t.Errorf("%s is out of date: it must be what service.go generates", file)
+		}
+	}
+}

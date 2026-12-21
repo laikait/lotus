@@ -150,7 +150,8 @@ func TestSetupUndoesItsFilesWhenTheConfigurationIsRefused(t *testing.T) {
 func TestSetupDoesNotAskForAPasswordItCouldNotKeepSecret(t *testing.T) {
 	cfg, _, dir := setupFixture(t, "x")
 	// no --password-*: it must ask, and a test's standard input is not a terminal
-	code, _, e := setupRun(t, "--config", cfg)
+	// An address of its own: the default one (port 7080) can be held by a LOTUS that runs on the machine.
+	code, _, e := setupRun(t, "--config", cfg, "--address", "127.0.0.1:0")
 	if code == exitOK || !strings.Contains(e, "not a terminal") {
 		t.Fatalf("%d %q", code, e)
 	}

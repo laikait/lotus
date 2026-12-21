@@ -23,6 +23,15 @@ contents:
     dst: /usr/lib/systemd/system/lotus.service
     file_info:
       mode: 0644
+  # The root helper that installs PHP packages for the web admin (the service itself never runs as root).
+  - src: packaging/lotus-php-install.path
+    dst: /usr/lib/systemd/system/lotus-php-install.path
+    file_info:
+      mode: 0644
+  - src: packaging/lotus-php-install.service
+    dst: /usr/lib/systemd/system/lotus-php-install.service
+    file_info:
+      mode: 0644
   - src: packaging/main.conf
     dst: /etc/lotus/main.conf
     type: config|noreplace

@@ -79,6 +79,8 @@ fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
+    # The root helper behind "Install" on the web admin's PHP page (on every install and upgrade: older versions had none).
+    systemctl enable --now lotus-php-install.path >/dev/null 2>&1 || true
     if [ "$fresh" = yes ]; then
         systemctl enable lotus >/dev/null 2>&1 || true
         systemctl start lotus >/dev/null 2>&1 || true

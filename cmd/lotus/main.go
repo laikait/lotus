@@ -38,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdReload(args[1:], stdout, stderr)
 	case "upgrade":
 		return cmdUpgrade(args[1:], stdout, stderr)
+	case "php-helper":
+		return cmdPHPHelper(args[1:], stdout, stderr)
 	case "supervise":
 		return cmdSupervise(args[1:], stdout, stderr)
 	case "stop":

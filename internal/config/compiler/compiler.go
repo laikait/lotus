@@ -62,6 +62,7 @@ type compiler struct {
 	listeners []claim
 	hosts     []claim
 	sitePos   []diag.Pos // position of each site's name
+	adminPos  diag.Pos   // the admin block
 
 	defaultSitePos diag.Pos // where default_site was written
 	auditLogPos    diag.Pos // where audit_log was written
@@ -276,6 +277,7 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 			cfg.Metrics = m
 		case "admin":
 			ad := &model.Admin{SessionTTL: 8 * time.Hour}
+			c.adminPos = d.Position()
 			for _, s := range body(d) {
 				if r, ok := s.(*ast.Directive); ok {
 					switch r.Name {
@@ -289,6 +291,8 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 						ad.Certificate = str(arg(r, 0))
 					case "certificate_key":
 						ad.CertificateKey = str(arg(r, 0))
+					case "domain":
+						ad.Domain = strings.ToLower(strings.TrimSuffix(str(arg(r, 0)), "."))
 					case "allow":
 						ad.Allow = prefixes(arg(r, 0))
 					case "client_auth":
@@ -309,6 +313,14 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 				c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, "admin has client_auth required but no certificate (client certificates need TLS)", "add certificate and certificate_key")
 			case ad.ClientAuth == "" && len(ad.ClientCA) > 0:
 				c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, "admin has client_ca but client_auth is off", "add `client_auth required`, or remove client_ca")
+			}
+			if ad.Domain != "" {
+				switch {
+				case ad.Certificate == "":
+					c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, "admin has a domain but no certificate", "add certificate and certificate_key: they are shown for visits by IP address and until the automatic certificate is ready")
+				case !validPublicHost(ad.Domain):
+					c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, fmt.Sprintf("admin domain %q is not a host name a public certificate can be issued for", ad.Domain), "use a name with a dot, such as panel.example.com (no IP address, wildcard or port)")
+				}
 			}
 			cfg.Admin = ad
 		case "control":
@@ -1261,6 +1273,12 @@ func (c *compiler) crossChecks(cfg *model.Config) {
 		}
 	}
 
+	if ad := cfg.Admin; ad != nil && ad.Domain != "" && cfg.TLS.ACME == nil {
+		c.diags.ErrorHint(c.adminPos, diag.CodeSiteNoACME,
+			fmt.Sprintf("the admin has the domain %q but there is no acme block", ad.Domain),
+			"add `tls { acme { email \"you@example.com\" } }` to the server block, or remove the admin domain")
+	}
+
 	for i, s := range cfg.Sites {
 		pos := c.sitePos[i]
 		if len(s.Listeners) == 0 {
@@ -1447,3 +1465,9 @@ func (c *compiler) basicAuth(s *model.Site, users, realm string, paths []string,
 	}
 	s.BasicAuth = ba
 }
+
+// publicHostRe is a host name a public CA can issue for: dot-separated labels of letters, digits and hyphens, at least
+// two labels, a top label that is not all digits (so not an IPv4 address).
+var publicHostRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validPublicHost(h string) bool { return len(h) <= 253 && publicHostRe.MatchString(h) }

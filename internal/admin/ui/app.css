@@ -21,6 +21,7 @@ input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-ra
 input:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn { margin-top: 14px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--accent-ink); font: inherit; cursor: pointer; }
 .btn:disabled { opacity: .6; cursor: wait; }
+.btn.blocked:disabled { cursor: not-allowed; } /* disabled for good, not busy: no "loading" cursor */
 .btn-quiet { margin: 0; background: transparent; color: var(--accent); }
 .toolbar .btn { margin-top: 0; }
 .error { color: var(--bad); margin: 10px 0 0; }

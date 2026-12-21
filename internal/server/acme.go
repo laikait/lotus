@@ -1,8 +1,10 @@
 package server
 
 import (
+	"crypto/tls"
 	"net/http"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/laikait/lotus/internal/acme"
@@ -24,6 +26,9 @@ type acmeRuntime struct {
 
 // usesACME says whether any site asks for automatic certificates.
 func usesACME(cfg *model.Config) bool {
+	if cfg.Admin != nil && cfg.Admin.Domain != "" {
+		return true
+	}
 	for i := range cfg.Sites {
 		if cfg.Sites[i].TLS == model.TLSAutomatic {
 			return true
@@ -32,9 +37,12 @@ func usesACME(cfg *model.Config) bool {
 	return false
 }
 
-// acmeNames lists the names of the sites that use automatic certificates.
+// acmeNames lists the names of the sites that use automatic certificates, and the web admin's domain.
 func acmeNames(cfg *model.Config) []string {
 	var out []string
+	if cfg.Admin != nil && cfg.Admin.Domain != "" {
+		out = append(out, cfg.Admin.Domain) // the web admin's own name (admin { domain })
+	}
 	for i := range cfg.Sites {
 		s := &cfg.Sites[i]
 		if s.TLS == model.TLSAutomatic {
@@ -124,4 +132,30 @@ func (s *Server) closeACME() {
 	if r := s.acmeRT.Swap(nil); r != nil {
 		r.mgr.Close()
 	}
+}
+
+// AdminCertificate gives the web admin its automatic certificate. It answers only for the admin's domain, and only
+// when a certificate for it has been obtained: a nil certificate with a nil error means "use the fallback file", which
+// is what a visit by IP address, another name, or a certificate that is not ready yet gets.
+func (s *Server) AdminCertificate(domain string, hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	m := s.acmeManager()
+	if m == nil || domain == "" {
+		return nil, nil
+	}
+	if acme.IsChallenge(hello) {
+		return nil, nil // the admin port is not where the CA validates
+	}
+	if !strings.EqualFold(strings.TrimSuffix(hello.ServerName, "."), domain) {
+		return nil, nil
+	}
+	for _, c := range m.Certificates() {
+		if c.Name == domain && c.Ready {
+			cert, err := m.GetCertificate(hello)
+			if err != nil {
+				return nil, nil
+			}
+			return cert, nil
+		}
+	}
+	return nil, nil
 }

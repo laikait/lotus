@@ -171,6 +171,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/php-versions", s.auth(RoleViewer, s.phpVersions))
 	mux.HandleFunc("POST /v1/php-versions", s.auth(RoleAdmin, s.phpInstall))
 	mux.HandleFunc("POST /v1/php-versions/use", s.auth(RoleAdmin, s.phpUse))
+	mux.HandleFunc("GET /v1/php-repo", s.auth(RoleViewer, s.phpRepoGet))
+	mux.HandleFunc("POST /v1/php-repo", s.auth(RoleAdmin, s.phpRepoAdd))
 	mux.HandleFunc("GET /v1/php-jobs/{id}", s.auth(RoleViewer, s.phpJob))
 	mux.HandleFunc("DELETE /v1/php-versions/{version}", s.auth(RoleAdmin, s.phpRemove))
 	mux.HandleFunc("GET /v1/php-versions/{version}/ini", s.auth(RoleViewer, s.phpIniGet))

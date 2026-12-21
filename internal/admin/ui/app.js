@@ -888,12 +888,15 @@
           cell.type = "button"; cell.setAttribute("aria-label", (a.found ? "Use PHP " : "Install PHP ") + a.version);
           if (!a.found && !d.can_install) {
             cell.disabled = true;
-            cell.title = "The LOTUS service does not run as root, so it can't install packages. Install the package yourself, then press Refresh.";
+            cell.classList.add("blocked");
+            cell.title = "The LOTUS service does not run as root and the install helper (lotus-php-install.path) is not set up, so it can't install packages. Install the package yourself, then press Refresh.";
           }
           cell.addEventListener("click", function () { startInstall(a.version, cell); });
         }
         return ["PHP " + a.branch, a.version, a.size ? Math.round(a.size / 1048576) + " MB" : "-", cell];
       }), 4, d.supported ? "No list of versions." : "-");
+      $("pv-noroot").hidden = !(admin && d.supported && !d.can_install);
+      loadRepo(d, admin);
       $("pv-mkpool").parentNode.hidden = !d.supported || !admin;
 
       var fills = $("pl-fills");
@@ -907,6 +910,47 @@
       if (d.job && d.job.state === "running") watchJob(d.job.id, "pv", afterInstall);
     }).catch(failed);
   }
+
+  // The extra PHP repository (Debian and Ubuntu): the card says what it is, and offers the button only when the
+  // repository has packages for this release and the panel can add it. It asks the network, so it is its own call.
+  function loadRepo(d, admin) {
+    var card = $("pv-repo");
+    if (d.kind !== "packages" || !d.supported) { card.hidden = true; return; }
+    api("GET", "/v1/php-repo").then(function (r) {
+      var text = $("pv-repo-text"), btn = $("pv-repo-add");
+      btn.hidden = true;
+      if (r.enabled) {
+        card.hidden = false;
+        text.textContent = "The repository of Ondřej Surý is added (" + r.distro + "). The versions it carries are in the list below.";
+        return;
+      }
+      if (!r.available && !r.reason) { card.hidden = true; return; }
+      card.hidden = false;
+      if (!r.available) { text.textContent = r.reason; return; }
+      text.textContent = "Your " + r.distro + " offers only its own PHP version. Ondřej Surý's repository (a PPA on Ubuntu, packages.sury.org on Debian) carries the others. Adding it lets this server install software from that repository, as root, now and in every later update, so add it only if you trust it. Nothing is installed until you press Install on a version.";
+      if (admin) {
+        btn.hidden = false;
+        btn.disabled = !r.can_add;
+        btn.classList.toggle("blocked", !r.can_add);
+        btn.title = r.can_add ? "" : "The LOTUS service does not run as root and the install helper (lotus-php-install.path) is not set up.";
+      }
+    }).catch(function () { card.hidden = true; });
+  }
+
+  function addRepo() {
+    ask("Add Ondřej Surý's PHP repository to this server? The server will then install and update software from it, as root. It adds more PHP versions to the list. Add it only if you trust that repository.", "Add repository").then(function (yes) {
+      if (!yes) return;
+      var btn = $("pv-repo-add");
+      btn.disabled = true;
+      api("POST", "/v1/php-repo", {}).then(function (r) {
+        watchJob(r.job, "pv", afterInstall);
+      }).catch(function (e) {
+        if (e.status === 401) { signedOut(); return; }
+        toast(e.message, "bad");
+      }).then(function () { btn.disabled = false; });
+    });
+  }
+  $("pv-repo-add").addEventListener("click", addRepo);
 
   // useDetected registers a PHP that is already on the computer. The server is told its token, never a path.
   function useDetected(x, btn) {
@@ -1522,7 +1566,8 @@
         { k: "session_ttl", label: "How long a sign-in lasts", hint: "Such as 8h." },
         { k: "allow", label: "Networks that may connect", type: "list", hint: "Empty: any that can reach the address." },
         { k: "certificate", label: "Certificate file (PEM)", hint: "A full path such as C:/lotus/admin.pem. With the key, it makes the admin HTTPS." },
-        { k: "certificate_key", label: "Certificate key file (PEM)", hint: "A full path." }
+        { k: "certificate_key", label: "Certificate key file (PEM)", hint: "A full path." },
+        { k: "domain", label: "Domain name (automatic certificate)", hint: "A public name that points to this server, such as panel.example.com. LOTUS then gets and renews a Let's Encrypt certificate for it, and browsers that use this name see no warning. Needs the HTTPS card on the Server page (the e-mail for the authority) and port 80 open. Visits by IP address keep the certificate file above." }
       ] },
     { id: "metrics", title: "Metrics", restart: true, toggle: "Serve metrics (Prometheus)",
       desc: "A separate listener with request, latency and connection figures for a monitoring system. Off this computer it needs a token or an allowed-networks list.",

@@ -40,6 +40,43 @@ type PHPDetector interface {
 	Use(ctx context.Context, token string, progress phpinstall.Progress) error
 }
 
+// PHPRepoManager is the part of an installer that can add a repository with more PHP versions (Debian and Ubuntu).
+type PHPRepoManager interface {
+	PHPRepo(ctx context.Context) phpinstall.RepoInfo
+	AddPHPRepo(ctx context.Context, progress phpinstall.Progress) error
+}
+
+// phpRepoGet tells the page whether the extra PHP repository is there and whether the button may be offered. It asks the
+// network (is there a build for this release?), so it is a call of its own, not part of the version list.
+func (s *Server) phpRepoGet(w http.ResponseWriter, r *http.Request, _ *session) {
+	if !s.phpInstallerOK(w) {
+		return
+	}
+	rm, ok := s.opts.PHPInstall.(PHPRepoManager)
+	if !ok {
+		writeJSON(w, http.StatusOK, phpinstall.RepoInfo{Reason: "This system has no extra repository to add."})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, rm.PHPRepo(ctx))
+}
+
+// phpRepoAdd adds the repository as a background job (the request carries nothing: the repository is fixed in the code).
+func (s *Server) phpRepoAdd(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !s.phpInstallerOK(w) {
+		return
+	}
+	rm, ok := s.opts.PHPInstall.(PHPRepoManager)
+	if !ok {
+		writeError(w, http.StatusNotFound, "this system has no extra repository to add")
+		return
+	}
+	s.startJob(w, r, sess, "", "Adding the PHP repository", "The repository is added. More PHP versions are listed now", func(ctx context.Context, p phpinstall.Progress) error {
+		return rm.AddPHPRepo(ctx, p)
+	})
+}
+
 const (
 	installTimeout = 15 * time.Minute
 	jobKeepTime    = 10 * time.Minute

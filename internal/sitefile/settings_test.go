@@ -222,3 +222,28 @@ func TestDefaultSettingsAreWhatTheServerDoes(t *testing.T) {
 		}
 	}
 }
+
+// The admin's domain is written, read back, and refused when it cannot get a public certificate or has no fallback files.
+func TestAdminDomainSetting(t *testing.T) {
+	st, _ := newStore(t)
+	if _, err := st.SaveServer(ServerSpec{SettingsSpec: SettingsSpec{Admin: &AdminSpec{Address: "0.0.0.0:7080", Domain: "panel.example.com"}}}); err == nil {
+		t.Error("a domain without the certificate files was accepted")
+	}
+	bad := AdminSpec{Address: "127.0.0.1:7080", Certificate: "/etc/lotus/admin.crt", CertificateKey: "/etc/lotus/admin.key", Domain: "203.0.113.5"}
+	if _, err := st.SaveServer(ServerSpec{SettingsSpec: SettingsSpec{Admin: &bad}}); err == nil {
+		t.Error("an IP address as the domain was accepted")
+	}
+	// Without the acme block (the HTTPS card) the whole check refuses it.
+	good := AdminSpec{Address: "0.0.0.0:7080", Certificate: "/etc/lotus/admin.crt", CertificateKey: "/etc/lotus/admin.key", Domain: " Panel.Example.com. "}
+	if _, err := st.SaveServer(ServerSpec{SettingsSpec: SettingsSpec{Admin: &good}}); err == nil {
+		t.Error("a domain without an acme block was accepted")
+	}
+	saveOK(t, st, ServerSpec{HTTPS: &HTTPSSpec{Email: "a@example.com", HTTP: "0.0.0.0:80", HTTPS: "0.0.0.0:443"}, SettingsSpec: SettingsSpec{Admin: &good}})
+	got, _, _ := st.Server()
+	if got.Admin == nil || got.Admin.Domain != "panel.example.com" {
+		t.Fatalf("read back: %+v", got.Admin)
+	}
+	if !strings.Contains(string(st.Read(ServerFile)), `domain "panel.example.com"`) {
+		t.Errorf("not written:\n%s", st.Read(ServerFile))
+	}
+}

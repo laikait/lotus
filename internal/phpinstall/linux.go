@@ -34,6 +34,20 @@ type LinuxManager struct {
 	IonCubeBase string
 	IonSmoke    func(exe, ini string) (string, error)
 
+	// The root helper (helper.go). Empty or nil: the system's paths. Tests set them.
+	RequestDir     string
+	StatusDir      string
+	UnitPaths      []string
+	SystemdRunning func() bool
+	PollEvery      time.Duration // how often the status file is read (default 1 s)
+	StartWait      time.Duration // how long the helper may take to show a first status (default 90 s)
+
+	// The extra PHP repository (repo.go). Empty or nil: the system's files and the network. Tests set them.
+	OSRelease string
+	AptDir    string
+	Probe     func(ctx context.Context, url string) (int, error)
+	Fetch     func(ctx context.Context, url string, limit int64) ([]byte, error)
+
 	// SearchDirs are the places php-cgi programs are looked for; nil: the usual ones. Tests set them.
 	SearchGlobs []string
 
@@ -87,8 +101,9 @@ func (m *LinuxManager) Supported() bool { return runtime.GOOS == "linux" || m.an
 // CheckRuntime has nothing to check on Linux.
 func (m *LinuxManager) CheckRuntime() error { return nil }
 
-// CanInstall says whether the service can install packages (it runs as root).
-func (m *LinuxManager) CanInstall() bool { return m.isRoot() }
+// CanInstall says whether packages can be installed from here: the service runs as root, or the root helper that
+// systemd starts for it (helper.go) is set up.
+func (m *LinuxManager) CanInstall() bool { return m.isRoot() || m.helperAvailable() }
 
 // Kind names the way versions come: "packages".
 func (m *LinuxManager) Kind() string { return "packages" }
@@ -331,15 +346,39 @@ func (m *LinuxManager) Install(ctx context.Context, version string, progress Pro
 	return nil
 }
 
-// installPackages runs apt-get or dnf for one version and returns the php-cgi program it installed.
+// installPackages makes the packages of one version and returns the php-cgi program it installed. As root it runs
+// apt-get or dnf itself; otherwise it asks the root helper (helper.go) when the system has it.
 func (m *LinuxManager) installPackages(ctx context.Context, want *Release, progress Progress) (string, error) {
 	pm := m.manager()
 	prefix := want.Path
-	if !m.isRoot() {
-		return "", fmt.Errorf("the LOTUS service does not run as root, so it can't install packages. Run this as root, then press Use: %s", m.commandLine(pm, prefix, nil))
+	switch {
+	case m.isRoot():
+		if err := m.installPackagesRoot(ctx, pm, prefix, progress); err != nil {
+			return "", err
+		}
+	case m.helperAvailable():
+		if err := m.viaHelper(ctx, prefix, progress); err != nil {
+			return "", err
+		}
+	default:
+		return "", fmt.Errorf("the LOTUS service does not run as root and the install helper (lotus-php-install.path) is not set up, so it can't install packages. Run this as root, then press Use: %s", m.commandLine(pm, prefix, nil))
 	}
+	progress.report(80, "Packages installed")
+	for _, f := range m.discover(ctx) {
+		if f.Version == want.Version {
+			return f.Exe, nil
+		}
+	}
+	return "", errors.New("the packages were installed, but no php-cgi of this version was found afterwards")
+}
+
+// installPackagesRoot runs apt-get or dnf for one version. It must run as root: either the service itself, or the
+// helper (`lotus php-helper`) that systemd starts as root for a request from the panel. prefix is the package prefix
+// (php8.3 for apt; php or php83-php for dnf); the packages are the prefix's -cgi plus the extensions in
+// linuxExtensions that the repository has, never anything a caller names.
+func (m *LinuxManager) installPackagesRoot(ctx context.Context, pm, prefix string, progress Progress) error {
 	if !pkgNameRe.MatchString(prefix) {
-		return "", errors.New("the package name looks wrong")
+		return errors.New("the package name looks wrong")
 	}
 	pkgs := []string{}
 	var argv []string
@@ -359,7 +398,7 @@ func (m *LinuxManager) installPackages(ctx context.Context, want *Release, progr
 		}
 		argv = append([]string{"apt-get", "install", "-y", "--no-install-recommends"}, pkgs...)
 	case "dnf":
-		base := want.Path // php  or php83-php
+		base := prefix // php  or php83-php
 		pkgs = append(pkgs, base+"-cgi")
 		for _, e := range linuxExtensions {
 			name := map[string]string{"mysql": "mysqlnd", "curl": "common", "sqlite3": "pdo"}[e]
@@ -372,11 +411,11 @@ func (m *LinuxManager) installPackages(ctx context.Context, want *Release, progr
 		}
 		argv = append([]string{"dnf", "install", "-y"}, pkgs...)
 	default:
-		return "", errors.New("there is no apt or dnf on this system")
+		return errors.New("there is no apt or dnf on this system")
 	}
 	for _, p := range pkgs {
 		if !pkgNameRe.MatchString(p) {
-			return "", errors.New("the package name looks wrong")
+			return errors.New("the package name looks wrong")
 		}
 	}
 	progress.report(10, "Installing "+strings.Join(pkgs, " "))
@@ -384,15 +423,9 @@ func (m *LinuxManager) installPackages(ctx context.Context, want *Release, progr
 	defer cancel()
 	outb, err := m.run(ictx, []string{"DEBIAN_FRONTEND=noninteractive", "LC_ALL=C"}, argv[0], argv[1:]...)
 	if err != nil {
-		return "", fmt.Errorf("the package manager failed: %v: %s", err, lastLines(string(outb), 4))
+		return fmt.Errorf("the package manager failed: %v: %s", err, lastLines(string(outb), 4))
 	}
-	progress.report(80, "Packages installed")
-	for _, f := range m.discover(ctx) {
-		if f.Version == want.Version {
-			return f.Exe, nil
-		}
-	}
-	return "", errors.New("the packages were installed, but no php-cgi of this version was found afterwards")
+	return nil
 }
 
 func contains(list []string, s string) bool {

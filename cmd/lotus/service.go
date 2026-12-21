@@ -126,7 +126,9 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 # The control socket is /run/lotus/control.sock (the default).
 RuntimeDirectory=lotus
 RuntimeDirectoryMode=0750
-StateDirectory=lotus
+# lotus/php-requests: where the web admin leaves its PHP install requests for the root helper (lotus-php-install.path).
+StateDirectory=lotus lotus/php-requests
+StateDirectoryMode=0750
 LogsDirectory=lotus
 
 # Hardening. Everything is read-only except the paths above and the folder of the
@@ -151,6 +153,42 @@ UMask=0027
 [Install]
 WantedBy=multi-user.target
 `, p.User, p.Binary, p.Config, path.Dir(filepath.ToSlash(p.Config)))
+}
+
+// phpHelperPathUnit is lotus-php-install.path: it starts the root helper when the web admin has left a request.
+func phpHelperPathUnit() string {
+	return `[Unit]
+Description=Watches for PHP install requests from the LOTUS web admin
+Documentation=https://github.com/laikait/lotus
+
+[Path]
+PathExistsGlob=/var/lib/lotus/php-requests/*.req
+Unit=lotus-php-install.service
+
+[Install]
+WantedBy=multi-user.target
+`
+}
+
+// phpHelperServiceUnit is lotus-php-install.service: `lotus php-helper` as root, once per batch of requests. It is not
+// sandboxed like lotus.service because apt and dpkg write all over the system; what it may install is limited by the
+// helper itself (internal/phpinstall/helper.go): the PHP packages of the system's repositories, nothing else.
+func phpHelperServiceUnit(binary string) string {
+	return fmt.Sprintf(`[Unit]
+Description=LOTUS PHP install helper (runs as root for requests from the web admin)
+Documentation=https://github.com/laikait/lotus
+
+[Service]
+Type=oneshot
+ExecStart=%s php-helper
+# Progress for the web admin: a folder only root can write, which the service account may read.
+RuntimeDirectory=lotus-php-install
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Environment=DEBIAN_FRONTEND=noninteractive
+TimeoutStartSec=45min
+PrivateTmp=true
+`, binary)
 }
 
 func rcdScript(p serviceParams) string {

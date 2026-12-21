@@ -79,6 +79,7 @@ type Admin struct {
 	SessionTTL     time.Duration  `json:"session_ttl"`
 	Certificate    string         `json:"certificate,omitempty"`
 	CertificateKey string         `json:"certificate_key,omitempty"`
+	Domain         string         `json:"domain,omitempty"` // a public host name whose certificate LOTUS gets from the ACME authority
 	Allow          []netip.Prefix `json:"allow,omitempty"`
 	ClientAuth     string         `json:"client_auth,omitempty"` // "" or "required": clients must show a certificate of ClientCA
 	ClientCA       []string       `json:"client_ca,omitempty"`

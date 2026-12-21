@@ -5,7 +5,7 @@ set -e
 case "$1" in
     remove | 0)
         if [ -d /run/systemd/system ]; then
-            systemctl disable --now lotus >/dev/null 2>&1 || true
+            systemctl disable --now lotus lotus-php-install.path >/dev/null 2>&1 || true
         fi
         ;;
 esac

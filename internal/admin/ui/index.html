@@ -479,6 +479,12 @@
     <h2>PHP versions</h2>
     <div id="pv-runtime" class="error" role="alert" hidden></div>
     <p id="pv-unsupported" class="notice" hidden>Installing PHP from the panel works on Windows and Linux. On this system, install PHP yourself, then add a pool that points to its <code>php-cgi</code> below.</p>
+    <p id="pv-noroot" class="notice" hidden>The LOTUS service does not run as root, and the install helper that does it for the panel (the <code>lotus-php-install.path</code> unit of the <code>.deb</code>/<code>.rpm</code> packages, started by systemd) is not set up on this system, so it can't install packages from here. Check it with <code>systemctl status lotus-php-install.path</code>, or install PHP's CGI package yourself (for example <code>sudo apt install php8.5-cgi</code>, or <code>sudo dnf install php-cgi</code>), then press Refresh: it shows up here with a <strong>Use</strong> button. Only PHP's command-line program (<code>php</code>) is not enough, it cannot serve web pages.</p>
+    <div id="pv-repo" class="card" hidden>
+      <strong>More PHP versions</strong>
+      <p id="pv-repo-text" class="hint"></p>
+      <button id="pv-repo-add" class="btn" type="button" hidden>Add Ondřej Surý's PHP repository</button>
+    </div>
     <p id="pv-feed" class="hint" hidden></p>
     <table class="table">
       <thead><tr><th>Installed</th><th>Pools</th><th>Folder</th><th>Actions</th></tr></thead>

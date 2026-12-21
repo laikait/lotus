@@ -454,3 +454,45 @@ func waitJobs(t *testing.T, e *env, cookie *http.Cookie) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+type fakeRepo struct {
+	*fakeInstaller
+	info  phpinstall.RepoInfo
+	added int
+}
+
+func (f *fakeRepo) PHPRepo(context.Context) phpinstall.RepoInfo { return f.info }
+func (f *fakeRepo) AddPHPRepo(_ context.Context, p phpinstall.Progress) error {
+	p(50, "adding")
+	f.mu.Lock()
+	f.added++
+	f.mu.Unlock()
+	return nil
+}
+
+func TestPHPRepoThroughTheAPI(t *testing.T) {
+	e, dir, cookie, csrf := siteEnv(t)
+	fake := &fakeRepo{fakeInstaller: newFake(filepath.Join(dir, "php")), info: phpinstall.RepoInfo{Name: "x", Distro: "Ubuntu 24.04 (noble)", Available: true, CanAdd: true}}
+	e.srv.opts.PHPInstall = fake
+
+	if rec := e.do("GET", "/v1/php-repo", "", "", cookie); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"available":true`) {
+		t.Errorf("get: %d %s", rec.Code, rec.Body)
+	}
+	// Changing the server needs the admin role and the CSRF token, like every other change.
+	if rec := e.do("POST", "/v1/php-repo", `{}`, "", cookie); rec.Code == 202 {
+		t.Errorf("added without a CSRF token: %d", rec.Code)
+	}
+	rec := e.do("POST", "/v1/php-repo", `{}`, csrf, cookie)
+	if rec.Code != 202 {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	waitJobs(t, e, cookie)
+	if fake.added != 1 {
+		t.Errorf("added %d times", fake.added)
+	}
+	// An installer without the capability (Windows) says so, and nothing runs.
+	e.srv.opts.PHPInstall = newFake(filepath.Join(dir, "php"))
+	if rec := e.do("POST", "/v1/php-repo", `{}`, csrf, cookie); rec.Code != 404 {
+		t.Errorf("no repo on this installer: %d", rec.Code)
+	}
+}
