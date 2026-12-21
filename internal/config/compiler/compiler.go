@@ -246,7 +246,15 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 		case "upstream":
 			cfg.Upstreams = append(cfg.Upstreams, c.upstream(d))
 		case "cache":
-			cfg.Caches = append(cfg.Caches, c.cacheZone(d))
+			z := c.cacheZone(d)
+			for _, o := range cfg.Caches {
+				if z.Path != "" && o.Path != "" && pathsOverlap(z.Path, o.Path) {
+					c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+						fmt.Sprintf("cache %q: path %q overlaps the folder of cache %q (%q)", z.Name, z.Path, o.Name, o.Path),
+						"every zone needs a folder of its own, not inside another zone's folder")
+				}
+			}
+			cfg.Caches = append(cfg.Caches, z)
 		case "compression":
 			cfg.Compression = c.compression(nil, d)
 		case "metrics":
@@ -583,7 +591,7 @@ func (c *compiler) compression(base *model.Compression, d *ast.Directive) *model
 
 func (c *compiler) cacheZone(d *ast.Directive) model.CacheZone {
 	z := model.CacheZone{Name: str(arg(d, 0)), MaxSize: model.DefaultCacheMaxSize, MaxEntrySize: model.DefaultCacheMaxEntrySize}
-	entrySet := false
+	entrySet, diskSet := false, false
 	for _, s := range body(d) {
 		if r, ok := s.(*ast.Directive); ok {
 			switch r.Name {
@@ -591,6 +599,10 @@ func (c *compiler) cacheZone(d *ast.Directive) model.CacheZone {
 				z.MaxSize = size(arg(r, 0))
 			case "max_entry_size":
 				z.MaxEntrySize, entrySet = size(arg(r, 0)), true
+			case "path":
+				z.Path = c.path(str(arg(r, 0)))
+			case "disk_max_size":
+				z.DiskMaxSize, diskSet = size(arg(r, 0)), true
 			}
 		}
 	}
@@ -603,6 +615,20 @@ func (c *compiler) cacheZone(d *ast.Directive) model.CacheZone {
 				"no entry could ever be stored; raise max_size or lower max_entry_size")
 		}
 		z.MaxEntrySize = z.MaxSize
+	}
+	switch {
+	case z.Path != "" && !diskSet:
+		c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+			fmt.Sprintf("cache %q: path needs disk_max_size", z.Name),
+			"say how much disk the zone may use, for example disk_max_size 10gib")
+	case z.Path == "" && diskSet:
+		c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+			fmt.Sprintf("cache %q: disk_max_size needs path", z.Name),
+			"name the folder that holds the files, or remove disk_max_size")
+	case z.Path != "" && z.DiskMaxSize < z.MaxEntrySize:
+		c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+			fmt.Sprintf("cache %q: disk_max_size (%d bytes) is smaller than max_entry_size (%d bytes)", z.Name, z.DiskMaxSize, z.MaxEntrySize),
+			"no entry could ever be written; raise disk_max_size or lower max_entry_size")
 	}
 	return z
 }
@@ -623,6 +649,10 @@ func (c *compiler) routeCache(d *ast.Directive) *model.RouteCache {
 			rc.NegativeTTL = model.Duration(dur(arg(r, 0)))
 		case "stale_if_error":
 			rc.StaleIfError = model.Duration(dur(arg(r, 0)))
+		case "stale_while_revalidate":
+			rc.StaleWhileRevalidate = model.Duration(dur(arg(r, 0)))
+		case "revalidate":
+			rc.Revalidate = model.Duration(dur(arg(r, 0)))
 		case "lock_timeout":
 			rc.LockTimeout = model.Duration(dur(arg(r, 0)))
 		case "bypass_cookies":
@@ -767,9 +797,9 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 	c.sitePos = append(c.sitePos, arg(d, 0).Position())
 	c.hosts = append(c.hosts, claim{key: s.Name, owner: s.Name, idx: idx, pos: arg(d, 0).Position()})
 	sawListeners := false
-	var clientCAs, clientFPs []string
+	var clientCAs, clientFPs, clientCRLs, clientSubjects, clientSANs []string
 	clientDepth := -1
-	var clientAuthPos, clientFPPos diag.Pos
+	var clientAuthPos, clientFPPos, clientNamePos diag.Pos
 	var ht *model.HTAccess
 	htOn := false
 	for _, st := range body(d) {
@@ -830,11 +860,21 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 			for _, f := range strs(arg(r, 0)) {
 				clientCAs = append(clientCAs, c.path(f))
 			}
+		case "client_crl":
+			for _, f := range strs(arg(r, 0)) {
+				clientCRLs = append(clientCRLs, c.path(f))
+			}
 		case "client_verify_depth":
 			clientDepth = int(integer(arg(r, 0)))
 		case "client_allow_fingerprints":
 			clientFPs = strs(arg(r, 0))
 			clientFPPos = r.Position()
+		case "client_allow_subjects":
+			clientSubjects = strs(arg(r, 0))
+			clientNamePos = r.Position()
+		case "client_allow_sans":
+			clientSANs = strs(arg(r, 0))
+			clientNamePos = r.Position()
 		case "symlinks":
 			s.Symlinks = str(arg(r, 0))
 		case "dotfiles":
@@ -864,10 +904,12 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 		}
 	}
 	if s.ClientAuth != nil {
+		s.ClientAuth.CRLFiles = clientCRLs
 		c.finishClientAuth(cfg, &s, clientCAs, clientFPs, clientDepth, clientAuthPos, clientFPPos)
-	} else if len(clientCAs) > 0 || len(clientFPs) > 0 || clientDepth >= 0 {
+		c.clientNames(&s, clientSubjects, clientSANs, clientNamePos)
+	} else if len(clientCAs) > 0 || len(clientFPs) > 0 || len(clientCRLs) > 0 || len(clientSubjects) > 0 || len(clientSANs) > 0 || clientDepth >= 0 {
 		c.diags.ErrorHint(arg(d, 0).Position(), diag.CodeInvalidValue,
-			fmt.Sprintf("site %q sets client_ca, client_verify_depth or client_allow_fingerprints but client_auth is off", s.Name),
+			fmt.Sprintf("site %q sets client_ca, client_crl, client_verify_depth or a client_allow_ list but client_auth is off", s.Name),
 			"add `client_auth required` (or `optional`), or remove those lines")
 	}
 	if s.TLS == "" {
@@ -1231,6 +1273,18 @@ func (c *compiler) path(p string) string {
 	return filepath.Join(c.base, p)
 }
 
+// pathsOverlap reports whether two folders are the same or one is inside the other.
+func pathsOverlap(a, b string) bool {
+	within := func(p, dir string) bool {
+		rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(p))
+		if runtime.GOOS == "windows" {
+			rel, err = filepath.Rel(strings.ToLower(filepath.Clean(dir)), strings.ToLower(filepath.Clean(p)))
+		}
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	return within(a, b) || within(b, a)
+}
+
 // samePath reports whether two paths name the same file as written (case-insensitively on Windows, where names are).
 func samePath(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
@@ -1238,6 +1292,30 @@ func samePath(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// clientNames checks and stores a site's subject and SAN allow-lists.
+func (c *compiler) clientNames(s *model.Site, subjects, sans []string, pos diag.Pos) {
+	ca := s.ClientAuth
+	for _, n := range subjects {
+		if strings.TrimSpace(n) == "" || !strings.Contains(n, "=") {
+			c.diags.ErrorHint(pos, diag.CodeInvalidValue,
+				fmt.Sprintf("site %q: %q is not a distinguished name", s.Name, n),
+				"write it as SSL_CLIENT_S_DN shows it: `CN=alice,O=Acme`")
+			continue
+		}
+		ca.Subjects = append(ca.Subjects, n)
+	}
+	for _, n := range sans {
+		kind, value, err := model.ParseClientSAN(n)
+		if err != nil {
+			c.diags.ErrorHint(pos, diag.CodeInvalidValue,
+				fmt.Sprintf("site %q: client_allow_sans %v", s.Name, err),
+				"examples: dns:agent.example.com, dns:*.agents.example.com, email:ops@example.com, uri:spiffe://example.com/agent, ip:192.0.2.7")
+			continue
+		}
+		ca.SANs = append(ca.SANs, kind+":"+value)
+	}
 }
 
 // finishClientAuth completes and checks a site's mutual TLS policy. A policy

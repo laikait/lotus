@@ -69,6 +69,28 @@ func TestCompileCacheZonesAndRouteCaches(t *testing.T) {
 	}
 }
 
+func TestCompileCacheDiskTier(t *testing.T) {
+	c := compile(t, cacheConf(`
+    cache "pages" {
+        path "/var/cache/lotus/pages"
+        disk_max_size 10gib
+    }
+    cache "other" {
+        path "/var/cache/lotus/pages2"
+        disk_max_size 1gib
+    }
+    cache "mem"`, `route "/" { proxy "app" }`))
+	if z := c.Caches[0]; z.Path != abs("/var/cache/lotus/pages") || z.DiskMaxSize != 10<<30 {
+		t.Errorf("pages: %+v", z)
+	}
+	if z := c.Caches[1]; z.Path != abs("/var/cache/lotus/pages2") {
+		t.Errorf("a sibling folder with the same prefix is not an overlap: %+v", z)
+	}
+	if z := c.Caches[2]; z.Path != "" || z.DiskMaxSize != 0 {
+		t.Errorf("memory only: %+v", z)
+	}
+}
+
 func TestCacheCookieKeywords(t *testing.T) {
 	for word, want := range map[string]string{"any": model.CookiesBypassAny, "none": model.CookiesBypassNone} {
 		c := compile(t, cacheConf(`cache "pages"`, `route "/" { proxy "app"
@@ -112,7 +134,20 @@ func TestCacheErrors(t *testing.T) {
 		"cache twice": {`cache "pages"`, `route "/" { proxy "app"
  cache "pages"
  cache "pages" }`, "", "cache"},
-		"unknown setting": {`cache "pages" { evict_after 5m }`, `route "/" { proxy "app" }`, "", "evict_after"},
+		"unknown setting":          {`cache "pages" { evict_after 5m }`, `route "/" { proxy "app" }`, "", "evict_after"},
+		"path without a disk size": {`cache "pages" { path "/var/cache/lotus/a" }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "path needs disk_max_size"},
+		"disk size without a path": {`cache "pages" { disk_max_size 1gib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "disk_max_size needs path"},
+		"disk smaller than an entry": {`cache "pages" { max_entry_size 2mib
+ path "/var/cache/lotus/a"
+ disk_max_size 1mib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "smaller than max_entry_size"},
+		"same folder twice": {`cache "a" { path "/var/cache/lotus/x"
+ disk_max_size 1gib }
+ cache "b" { path "/var/cache/lotus/x"
+ disk_max_size 1gib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "overlaps"},
+		"folder inside another zone's": {`cache "a" { path "/var/cache/lotus/x"
+ disk_max_size 1gib }
+ cache "b" { path "/var/cache/lotus/x/y"
+ disk_max_size 1gib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "overlaps"},
 	} {
 		_, diags := Check("main.conf", optsFor(map[string]string{"main.conf": cacheConf("    "+c.server, c.site)}))
 		out := format(diags)

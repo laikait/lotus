@@ -1,13 +1,19 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
 )
 
 // Scenario is one thing to measure: a request, repeated.
@@ -16,7 +22,17 @@ type Scenario struct {
 	Path   string
 	Header map[string]string
 	Note   string
+	// Secure sends the request over TLS to the secure site (self-signed
+	// certificate, not verified). H2 lets the client use HTTP/2 (one connection,
+	// many streams); without it the client speaks HTTP/1.1. NewConn opens a new
+	// connection, and so a new TLS handshake, for every request.
+	// H3 uses HTTP/3 over QUIC (UDP), to the same port number as the https
+	// listener.
+	Secure, H2, H3, NewConn bool
 }
+
+// secureHost is the name of the site that is served over TLS.
+const secureHost = "secure.bench.test"
 
 var scenarios = []Scenario{
 	{Name: "ping", Path: "/ping", Note: "a fixed answer from a route: the cost of the server itself"},
@@ -25,6 +41,13 @@ var scenarios = []Scenario{
 	{Name: "static-gzip", Path: "/text.txt", Header: map[string]string{"Accept-Encoding": "gzip"}, Note: "a 100 KiB text file, compressed on the fly"},
 	{Name: "proxy", Path: "/proxy/x", Note: "a proxied 1 KiB answer"},
 	{Name: "proxy-cached", Path: "/cached/x", Note: "the same answer from the response cache"},
+	{Name: "tls-ping", Path: "/ping", Secure: true, Note: "the ping route over TLS and HTTP/1.1, connections reused"},
+	{Name: "tls-handshake", Path: "/ping", Secure: true, NewConn: true, Note: "the ping route over TLS with a new connection and handshake for every request"},
+	{Name: "h2-ping", Path: "/ping", Secure: true, H2: true, Note: "the ping route over HTTP/2: one connection, the workers' requests are streams"},
+	{Name: "h2-static-100k", Path: "/medium.bin", Secure: true, H2: true, Note: "a 100 KiB file over HTTP/2"},
+	{Name: "h3-ping", Path: "/ping", Secure: true, H3: true, Note: "the ping route over HTTP/3: one QUIC connection, the workers' requests are streams"},
+	{Name: "h3-static-100k", Path: "/medium.bin", Secure: true, H3: true, Note: "a 100 KiB file over HTTP/3"},
+	{Name: "php-fcgi", Path: "/hello.php", Note: "a .php script answered by a FastCGI stub (not PHP): LOTUS's FastCGI path"},
 	{Name: "not-found", Path: "/no/such/file", Note: "a 404 for a file that doesn't exist"},
 }
 
@@ -57,6 +80,7 @@ type Report struct {
 	Connections     int      `json:"connections"`
 	DurationSeconds float64  `json:"duration_seconds"`
 	Results         []Result `json:"results"`
+	Memory          []Memory `json:"memory,omitempty"`
 }
 
 // measure runs one scenario: connections workers send requests one after the
@@ -65,9 +89,32 @@ func measure(base string, sc Scenario, conns int, warmup, duration time.Duration
 	tr := &http.Transport{
 		MaxIdleConns: conns, MaxIdleConnsPerHost: conns, MaxConnsPerHost: conns,
 		DisableCompression: true, // the scenario decides what to accept
+		DisableKeepAlives:  sc.NewConn,
+	}
+	host := "bench.test"
+	if sc.Secure {
+		host = secureHost
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, ServerName: secureHost} //nolint:gosec // the bench server's own certificate
+		if sc.H2 {
+			tr.ForceAttemptHTTP2 = true
+		} else {
+			tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{} // no HTTP/2
+		}
 	}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+	var rt http.RoundTripper = tr
+	if sc.H3 {
+		target := strings.TrimPrefix(base, "https://")
+		h3 := &http3.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: secureHost}, //nolint:gosec // the bench server's own certificate
+			Dial: func(ctx context.Context, _ string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+				return quic.DialAddr(ctx, target, tlsCfg, cfg)
+			},
+		}
+		defer h3.Close()
+		rt = h3
+	}
+	client := &http.Client{Transport: rt, Timeout: 10 * time.Second}
 
 	type tally struct {
 		lat    []time.Duration
@@ -87,7 +134,7 @@ func measure(base string, sc Scenario, conns int, warmup, duration time.Duration
 				defer wg.Done()
 				for time.Now().Before(end) {
 					req, _ := http.NewRequest(http.MethodGet, base+sc.Path, nil)
-					req.Host = "bench.test"
+					req.Host = host
 					for k, v := range sc.Header {
 						req.Header.Set(k, v)
 					}
@@ -100,7 +147,7 @@ func measure(base string, sc Scenario, conns int, warmup, duration time.Duration
 					n, err := io.Copy(io.Discard, resp.Body)
 					resp.Body.Close()
 					lat := time.Since(t0)
-					if err != nil || resp.StatusCode >= 500 || (resp.StatusCode >= 400 && sc.Name != "not-found") {
+					if err != nil || (sc.H2 && resp.ProtoMajor != 2) || (sc.H3 && resp.ProtoMajor != 3) || (sc.Secure && resp.TLS == nil) || resp.StatusCode >= 500 || (resp.StatusCode >= 400 && sc.Name != "not-found") {
 						t.errors++
 						continue
 					}

@@ -52,9 +52,9 @@ func (e *env) do(method, target string, o Options, mod func(*http.Request), h ht
 
 func (e *env) doReq(req *http.Request, o Options, h http.HandlerFunc) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter) {
+	e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter, r *http.Request) {
 		e.calls.Add(1)
-		h(w, req)
+		h(w, r)
 	})
 	return rec
 }
@@ -202,13 +202,13 @@ func TestKeysAreSeparate(t *testing.T) {
 	req := httptest.NewRequest("GET", "/x?a=1", nil)
 	other := Key{Host: "other.test", Path: "/x", Query: "a=1", Scheme: "https"}
 	rec := httptest.NewRecorder()
-	e.s.Serve(rec, req, other, defaults(), func(w http.ResponseWriter) { h(w, req) })
+	e.s.Serve(rec, req, other, defaults(), func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 	if xcache(rec) != "MISS" {
 		t.Fatalf("another host shares the entry")
 	}
 	plain := Key{Host: "example.com", Path: "/x", Query: "a=1", Scheme: "http"}
 	rec = httptest.NewRecorder()
-	e.s.Serve(rec, req, plain, defaults(), func(w http.ResponseWriter) { h(w, req) })
+	e.s.Serve(rec, req, plain, defaults(), func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 	if xcache(rec) != "MISS" {
 		t.Fatalf("another scheme shares the entry")
 	}
@@ -504,7 +504,7 @@ func TestClientGoneIsNotStored(t *testing.T) {
 	e := newEnv(t, 1<<20, 1<<16)
 	req := httptest.NewRequest("GET", "/gone", nil)
 	rec := httptest.NewRecorder()
-	e.s.Serve(failingWriter{rec}, req, keyOf(req), defaults(), func(w http.ResponseWriter) { io.WriteString(w, "data") })
+	e.s.Serve(failingWriter{rec}, req, keyOf(req), defaults(), func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "data") })
 	if e.s.Stats().Entries != 0 {
 		t.Fatal("a response the client did not receive was stored")
 	}
@@ -529,7 +529,7 @@ func TestCoalescing(t *testing.T) {
 			defer wg.Done()
 			req := httptest.NewRequest("GET", "/herd", nil)
 			rec := httptest.NewRecorder()
-			e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter) { h(w, req) })
+			e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 			results[i] = rec
 		}(i)
 	}
@@ -602,7 +602,7 @@ func TestCoalescingDoesNotSerializeUncacheable(t *testing.T) {
 			defer wg.Done()
 			req := httptest.NewRequest("GET", "/nostore", nil)
 			rec := httptest.NewRecorder()
-			e.s.Serve(rec, req, keyOf(req), slowLock, func(w http.ResponseWriter) { h(w, req) })
+			e.s.Serve(rec, req, keyOf(req), slowLock, func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 		}()
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -632,14 +632,14 @@ func TestLockTimeout(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		req := httptest.NewRequest("GET", "/slow", nil)
-		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter) { slow(w, req) })
+		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) { slow(w, req) })
 		close(done)
 	}()
 	<-leaderIn
 	start := time.Now()
 	req := httptest.NewRequest("GET", "/slow", nil)
 	rec := httptest.NewRecorder()
-	e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter) { slow(w, req) })
+	e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) { slow(w, req) })
 	waited := time.Since(start)
 	if rec.Body.String() != "x" || xcache(rec) != "MISS" {
 		t.Fatalf("follower after timeout: %q %s", rec.Body.String(), xcache(rec))
@@ -667,7 +667,7 @@ func TestLockOff(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			req := httptest.NewRequest("GET", "/nolock", nil)
-			e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter) { h(w, req) })
+			e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 		}()
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -687,7 +687,7 @@ func TestFollowerGoneWhileWaiting(t *testing.T) {
 	in := make(chan struct{})
 	go func() {
 		req := httptest.NewRequest("GET", "/w", nil)
-		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), defaults(), func(w http.ResponseWriter) {
+		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), defaults(), func(w http.ResponseWriter, _ *http.Request) {
 			close(in)
 			<-release
 			io.WriteString(w, "x")
@@ -699,7 +699,7 @@ func TestFollowerGoneWhileWaiting(t *testing.T) {
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
-		e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter) { t.Error("a gone client reached the backend") })
+		e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter, _ *http.Request) { t.Error("a gone client reached the backend") })
 		close(done)
 	}()
 	time.Sleep(30 * time.Millisecond)
@@ -790,7 +790,7 @@ func TestStaleIfError(t *testing.T) {
 		req := httptest.NewRequest("GET", "/s", nil)
 		rec := httptest.NewRecorder()
 		served := false
-		e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter) {
+		e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) {
 			ss, ok := w.(interface{ ServeStale() bool })
 			if !ok {
 				t.Fatal("the writer has no ServeStale")
@@ -804,7 +804,7 @@ func TestStaleIfError(t *testing.T) {
 	t.Run("no entry no stale", func(t *testing.T) {
 		e := newEnv(t, 1<<20, 1<<16)
 		req := httptest.NewRequest("GET", "/none", nil)
-		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter) {
+		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) {
 			if w.(interface{ ServeStale() bool }).ServeStale() {
 				t.Fatal("stale from nothing")
 			}
@@ -814,7 +814,7 @@ func TestStaleIfError(t *testing.T) {
 		e := newEnv(t, 1<<20, 1<<16)
 		warm(e)
 		req := httptest.NewRequest("GET", "/s", nil)
-		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter) {
+		e.s.Serve(httptest.NewRecorder(), req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(200)
 			if w.(interface{ ServeStale() bool }).ServeStale() {
 				t.Fatal("stale after the status was written")
@@ -849,7 +849,7 @@ func TestFollowersGetStaleWhenTheLeaderFailed(t *testing.T) {
 			defer wg.Done()
 			req := httptest.NewRequest("GET", "/f", nil)
 			rec := httptest.NewRecorder()
-			e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter) { h(w, req) })
+			e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 			recs[i] = rec
 			finished.Add(1)
 		}(i)
@@ -904,7 +904,7 @@ func TestFollowersDoNotGetStaleWhenTheLeaderSucceeded(t *testing.T) {
 			defer wg.Done()
 			req := httptest.NewRequest("GET", "/g", nil)
 			rec := httptest.NewRecorder()
-			e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter) { h(w, req) })
+			e.s.Serve(rec, req, keyOf(req), o, func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 			recs[i] = rec
 		}(i)
 	}
@@ -1001,7 +1001,7 @@ func TestCaptureBudget(t *testing.T) {
 			defer wg.Done()
 			req := httptest.NewRequest("GET", p, nil)
 			rec := httptest.NewRecorder()
-			e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter) { h(w, req) })
+			e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter, _ *http.Request) { h(w, req) })
 			if rec.Body.Len() != 3000 {
 				t.Errorf("%s: client got %d bytes", p, rec.Body.Len())
 			}
@@ -1030,7 +1030,7 @@ func TestPurgeAndInvalidate(t *testing.T) {
 		req := httptest.NewRequest("GET", path, nil)
 		u, _ := url.Parse(path)
 		k := Key{Host: host, Path: u.EscapedPath(), Query: u.RawQuery, Scheme: "https"}
-		e.s.Serve(httptest.NewRecorder(), req, k, defaults(), func(w http.ResponseWriter) { io.WriteString(w, "x") })
+		e.s.Serve(httptest.NewRecorder(), req, k, defaults(), func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "x") })
 	}
 	setup := func() {
 		e.s.Purge(Match{All: true})
@@ -1082,7 +1082,7 @@ func TestPresetHeadersAreNotOverridden(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rec.Header().Set("X-Frame-Options", "DENY") // the server's security header
 		rec.Header().Set("Server", "lotus")
-		e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter) {
+		e.s.Serve(rec, req, keyOf(req), defaults(), func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Frame-Options", "ALLOWALL")
 			w.Header().Set("Server", "apache")
 			w.Header().Set("X-App", "1")
@@ -1169,7 +1169,7 @@ func TestFlushReachesTheClient(t *testing.T) {
 func TestEarlyHintsPassThrough(t *testing.T) {
 	e := newEnv(t, 1<<20, 1<<16)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.s.Serve(w, r, Key{Host: "h", Path: "/eh", Scheme: "http"}, defaults(), func(cw http.ResponseWriter) {
+		e.s.Serve(w, r, Key{Host: "h", Path: "/eh", Scheme: "http"}, defaults(), func(cw http.ResponseWriter, _ *http.Request) {
 			cw.Header().Set("Link", "</s.css>; rel=preload")
 			cw.WriteHeader(http.StatusEarlyHints)
 			cw.Header().Del("Link")
@@ -1240,20 +1240,20 @@ func TestAddRefusesWhatCanNeverFit(t *testing.T) {
 		return &Entry{pk: name, variant: "v", body: make([]byte, body), stored: now, fresh: now.Add(time.Hour), until: now.Add(time.Hour)}
 	}
 	for i := 0; i < 3; i++ {
-		if !s.add(mk(fmt.Sprint("small", i), 1)) {
+		if !s.add(mk(fmt.Sprint("small", i), 1), s.epoch.Load(), nil) {
 			t.Fatal("a small entry was refused")
 		}
 	}
 	// The body fits, with the overhead of an entry it doesn't.
 	for _, big := range []*Entry{mk("big", 7000), mk("edge", 6000-entryOverhead+1)} {
-		if s.add(big) {
+		if s.add(big, s.epoch.Load(), nil) {
 			t.Fatalf("%s: an entry larger than the cache was accepted", big.pk)
 		}
 	}
 	if st := s.Stats(); st.Entries != 3 || st.Evicted != 0 {
 		t.Fatalf("an entry that can never fit evicted others: %+v", st)
 	}
-	if !s.add(mk("fits", 5000)) {
+	if !s.add(mk("fits", 5000), s.epoch.Load(), nil) {
 		t.Fatal("an entry that fits after evicting was refused")
 	}
 }

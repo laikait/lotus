@@ -69,7 +69,7 @@ func issue(t *testing.T, parent *testCA, cn string, ca bool, eku []x509.ExtKeyUs
 func newTestCA(t *testing.T, dir, name string, parent *testCA) *testCA {
 	t.Helper()
 	now := time.Now()
-	cert, key, der := issue(t, parent, name, true, nil, now.Add(-time.Hour), now.Add(48*time.Hour))
+	cert, key, der := issue(t, parent, name, true, nil, now.Add(-time.Hour), now.Add(48*time.Hour), x509.KeyUsageDigitalSignature|x509.KeyUsageCRLSign)
 	ca := &testCA{cert: cert, key: key, der: der, path: filepath.Join(dir, name+".pem")}
 	if parent != nil {
 		ca.up = append([][]byte{der}, parent.up...)

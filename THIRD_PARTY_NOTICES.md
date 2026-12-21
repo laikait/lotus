@@ -36,10 +36,10 @@ LOTUS contains the software below. Each part is used under its own licence, whic
 | go.uber.org/multierr | v1.11.0 | MIT |
 | go.uber.org/zap | v1.28.0 | MIT |
 | go.uber.org/zap/exp | v0.3.0 | MIT |
-| golang.org/x/crypto | v0.58.0 | BSD-3-Clause |
-| golang.org/x/net | v0.62.0 | BSD-3-Clause |
-| golang.org/x/sys | v0.49.0 | BSD-3-Clause |
-| golang.org/x/text | v0.43.0 | BSD-3-Clause |
+| golang.org/x/crypto | v0.60.0 | BSD-3-Clause |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause |
+| golang.org/x/text | v0.44.0 | BSD-3-Clause |
 
 The AWS SDK for Go v2 and smithy-go ship NOTICE files; they are reproduced in their sections below. The other components ship none.
 
@@ -1233,7 +1233,7 @@ THE SOFTWARE.
 
 ---
 
-## golang.org/x/crypto v0.58.0 (BSD-3-Clause)
+## golang.org/x/crypto v0.60.0 (BSD-3-Clause)
 
 ```text
 Copyright 2009 The Go Authors.
@@ -1267,7 +1267,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
-## golang.org/x/net v0.62.0 (BSD-3-Clause)
+## golang.org/x/net v0.64.0 (BSD-3-Clause)
 
 ```text
 Copyright 2009 The Go Authors.
@@ -1301,7 +1301,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
-## golang.org/x/sys v0.49.0 (BSD-3-Clause)
+## golang.org/x/sys v0.50.0 (BSD-3-Clause)
 
 ```text
 Copyright 2009 The Go Authors.
@@ -1335,7 +1335,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---
 
-## golang.org/x/text v0.43.0 (BSD-3-Clause)
+## golang.org/x/text v0.44.0 (BSD-3-Clause)
 
 ```text
 Copyright 2009 The Go Authors.

@@ -63,8 +63,11 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`certificate_key`](certificate_key.md) | PEM private key for the admin listener. | `admin`, `site` |
 | [`challenges`](challenges.md) | Which validations LOTUS offers the CA. | `acme` |
 | [`client_allow_fingerprints`](client_allow_fingerprints.md) | Accept only these client certificates: the SHA-256 fingerprints (64 hex digits, colons allowed) of the DER certificate. | `site` |
+| [`client_allow_sans`](client_allow_sans.md) | Accept only client certificates that carry one of these subject alternative names: dns:NAME (a leading *. | `site` |
+| [`client_allow_subjects`](client_allow_subjects.md) | Accept only client certificates whose subject is one of these distinguished names, written as in SSL_CLIENT_S_DN (RFC 2253, for example "CN=alice,O=Acme"). | `site` |
 | [`client_auth`](client_auth.md) | Asks https clients for a certificate (mutual TLS). | `site` |
 | [`client_ca`](client_ca.md) | PEM files with the certificate authorities whose client certificates are accepted (needed when client_auth is optional or required). | `site` |
+| [`client_crl`](client_crl.md) | Certificate revocation lists (PEM or DER files) of the client_ca authorities. | `site` |
 | [`client_ip`](client_ip.md) | True if the client IP is in one of the networks (with !~: if it is in none of them). | `match` |
 | [`client_verify_depth`](client_verify_depth.md) | The most intermediate certificates allowed between a client certificate and a client_ca authority. | `site` |
 | [`command`](command.md) | Program for the exec provider. | `dns`, `php_backend` |
@@ -73,6 +76,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`control`](control.md) | Settings for the local control channel used by the lotus command. | `server` |
 | [`cookie`](cookie.md) | Tests a cookie. | `match` |
 | [`default_site`](default_site.md) | The site that answers requests whose host name matches no site: the name of a site, or none for no default site (such requests then get the 404 page). | `server` |
+| [`disk_max_size`](disk_max_size.md) | Most disk space the zone's files may use. | `cache` |
 | [`dns`](dns.md) | How LOTUS publishes the DNS record for a dns-01 validation. | `acme` |
 | [`dotfiles`](dotfiles.md) | Whether files and directories whose names start with a dot (such as .git or .env) can be served. | `site` |
 | [`eab_hmac_key`](eab_hmac_key.md) | External account binding HMAC key, for CAs that require it. | `acme` |
@@ -123,7 +127,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`min_size`](min_size.md) | Smallest body that is compressed. | `compression` |
 | [`min_version`](min_version.md) | Lowest TLS version accepted. | `tls` |
 | [`negative_ttl`](negative_ttl.md) | How long a 404 or 410 response is kept when the backend gives no lifetime. | `route_cache` |
-| [`path`](path.md) | URL path requested with GET. | `health_check`, `metrics` |
+| [`path`](path.md) | Turns on the disk tier: every stored response is also written to a file in this folder, and a response that memory dropped or that was stored before a restart is read back from it. | `cache`, `health_check`, `metrics` |
 | [`per`](per.md) | The period requests counts over. | `rate_limit` |
 | [`php`](php.md) | Runs matching requests through the named php_backend over FastCGI. | `match`, `route` |
 | [`php_backend`](php_backend.md) | A FastCGI backend (for example a PHP-FPM pool). | `server` |
@@ -149,6 +153,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`response_timeout`](response_timeout.md) | Time to wait for a backend's response headers after the request was sent. | `upstream` |
 | [`retries`](retries.md) | How many other backends a request may be tried on after a failure. | `upstream` |
 | [`return`](return.md) | Answer immediately with a status code. | `match`, `route` |
+| [`revalidate`](revalidate.md) | How long past its lifetime an entry that has an ETag or Last-Modified is kept so the backend can be asked whether it changed. | `route_cache` |
 | [`rewrite`](rewrite.md) | If the request path matches the pattern, replaces the request: with last (the default) routing starts again with the new URI, redirect answers 302 and permanent answers 301. | `route` |
 | [`root`](root.md) | Document root: the directory that URLs are mapped into. | `route`, `site` |
 | [`route`](route.md) | Handles requests whose path matches. | `route`, `site` |
@@ -160,6 +165,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`site`](site.md) | A virtual host. | `server` |
 | [`socket`](socket.md) | Path of the control socket (named pipe name on Windows). | `control` |
 | [`stale_if_error`](stale_if_error.md) | How long past its lifetime an entry may still be served when the backend fails (500, 502, 503, 504 or no answer). | `route_cache` |
+| [`stale_while_revalidate`](stale_while_revalidate.md) | How long past its lifetime an entry is served at once while LOTUS refreshes it in the background (one refresh per URL, at most eight at a time in a zone). | `route_cache` |
 | [`storage`](storage.md) | Directory for the ACME account key, certificates and their private keys. | `acme` |
 | [`symlinks`](symlinks.md) | How symbolic links below the document root are treated: deny refuses them, owner_match follows a link only if the link and its target have the same owner, follow allows them. | `site` |
 | [`timeout`](timeout.md) | Time a probe may take. | `health_check`, `php_backend` |

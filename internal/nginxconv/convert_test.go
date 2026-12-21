@@ -696,6 +696,65 @@ func TestCache(t *testing.T) {
 	wantIssue(t, res, "proxy_cache", Unsupported, "nozone")
 }
 
+// directives counts the lines of config that are the directive name (not comments).
+func directives(config, name string) int {
+	n := 0
+	for _, l := range strings.Split(config, "\n") {
+		if f := strings.Fields(l); len(f) > 0 && f[0] == name {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCacheRevalidate(t *testing.T) {
+	// revalidate and a background update with `updating` map to revalidate and
+	// stale_while_revalidate.
+	res := convert(t, `http {
+        proxy_cache_path /c keys_zone=pages:10m;
+        fastcgi_cache_path /f keys_zone=php:5m;
+        server { listen 80; server_name a.test;
+            location /api/ {
+                proxy_pass http://127.0.0.1:9000;
+                proxy_cache pages;
+                proxy_cache_valid 200 10m;
+                proxy_cache_revalidate on;
+                proxy_cache_use_stale updating;
+                proxy_cache_background_update on;
+            }
+            location ~ \.php$ {
+                fastcgi_pass 127.0.0.1:9001;
+                fastcgi_cache php;
+                fastcgi_cache_revalidate on;
+            }
+        }
+    }`)
+	has(t, res, "revalidate 1h", "stale_while_revalidate 1h")
+	wantIssue(t, res, "proxy_cache_revalidate", Approximated, "If-None-Match")
+	wantIssue(t, res, "proxy_cache_background_update", Approximated, "stale_while_revalidate")
+	wantIssue(t, res, "fastcgi_cache_revalidate", Approximated, "If-None-Match")
+	if directives(res.Config, "stale_while_revalidate") != 1 {
+		t.Errorf("only the proxy location asked for a background update:\n%s", res.Config)
+	}
+
+	// A background update without `updating` does nothing in Nginx, and off is off.
+	res = convert(t, `http {
+        proxy_cache_path /c keys_zone=pages:10m;
+        server { listen 80; server_name a.test;
+            location /api/ {
+                proxy_pass http://127.0.0.1:9000;
+                proxy_cache pages;
+                proxy_cache_revalidate off;
+                proxy_cache_background_update on;
+            }
+        }
+    }`)
+	if directives(res.Config, "revalidate")+directives(res.Config, "stale_while_revalidate") != 0 {
+		t.Errorf("nothing should be set:\n%s", res.Config)
+	}
+	wantIssue(t, res, "proxy_cache_background_update", Ignored, "updating")
+}
+
 func TestCompression(t *testing.T) {
 	// gzip on with nothing else: Nginx compresses text/html above 20 bytes at level 1.
 	res := convert(t, `http { gzip on; server { listen 80; server_name a.test; } }`)
@@ -945,4 +1004,44 @@ func TestSurvivorsOfMutationTesting(t *testing.T) {
 	// A server that turns on only gzip_static gets its own compression block.
 	res = convert(t, `http { gzip on; server { listen 80; server_name a.test; gzip_static on; } }`)
 	has(t, res, "precompressed true")
+}
+
+func TestClientCertificates(t *testing.T) {
+	site := func(body string) string {
+		return `http { server { listen 443 ssl; server_name a.test; ssl_certificate /c.pem; ssl_certificate_key /k.pem; ` + body + ` } }`
+	}
+	res := convert(t, site(`ssl_verify_client on; ssl_client_certificate /ca.pem; ssl_verify_depth 2; ssl_crl /ca.crl;`))
+	has(t, res, "client_auth required", `client_ca [ "/ca.pem" ]`, "client_verify_depth 1", `client_crl [ "/ca.crl" ]`)
+	wantIssue(t, res, "ssl_crl", Approximated, "delta")
+
+	// The Nginx default depth is 1: signed by the authority itself.
+	res = convert(t, site(`ssl_verify_client optional; ssl_client_certificate /ca.pem;`))
+	has(t, res, "client_auth optional", "client_verify_depth 0")
+
+	// Inherited from http.
+	res = convert(t, `http { ssl_verify_client on; ssl_client_certificate /ca.pem; server { listen 443 ssl; server_name a.test; ssl_certificate /c.pem; ssl_certificate_key /k.pem; } }`)
+	has(t, res, "client_auth required")
+
+	// Off, and a site without TLS, add nothing.
+	res = convert(t, site(`ssl_verify_client off;`))
+	if strings.Contains(res.Config, "client_auth") {
+		t.Errorf("off produced client_auth:\n%s", res.Config)
+	}
+	res = convert(t, `http { server { listen 80; server_name a.test; ssl_verify_client on; ssl_client_certificate /ca.pem; } }`)
+	if strings.Contains(res.Config, "client_auth") {
+		t.Errorf("a site without TLS got client_auth:\n%s", res.Config)
+	}
+
+	// No authority named: a placeholder that stops the site from starting, never a site without the check.
+	res = convert(t, site(`ssl_verify_client on;`))
+	has(t, res, "client_auth required", "CHANGE-ME-clients-ca.pem")
+	wantIssue(t, res, "ssl_verify_client", Unsupported, "no ssl_client_certificate")
+
+	// Certificates accepted without a check of the authority are not translated, and the report says so.
+	res = convert(t, site(`ssl_verify_client optional_no_ca;`))
+	wantIssue(t, res, "ssl_verify_client", Unsupported, "without checking the authority")
+
+	res = convert(t, site(`ssl_verify_client on; ssl_client_certificate /ca.pem; ssl_verify_depth 99;`))
+	has(t, res, "client_verify_depth 10")
+	wantIssue(t, res, "ssl_verify_depth", Approximated, "at most 10")
 }

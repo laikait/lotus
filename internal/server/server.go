@@ -237,7 +237,7 @@ func (s *Server) publish(g *generation) {
 		}
 	}
 	s.gen.Store(g)
-	s.syncCaches(g.cfg)
+	s.syncCaches(g)
 }
 
 // buildGeneration opens everything cfg needs. On failure nothing stays open.
@@ -294,7 +294,14 @@ func (s *Server) buildGeneration(cfg *model.Config) (*generation, error) {
 	}
 	g.caches = make(map[string]*cache.Store, len(cfg.Caches))
 	for _, z := range cfg.Caches {
-		g.caches[z.Name] = s.cacheStore(z)
+		plan, err := s.planCache(z)
+		if err != nil {
+			g.closeNow()
+			return nil, err
+		}
+		g.caches[z.Name] = plan.st
+		g.cachePlans = append(g.cachePlans, plan)
+		g.closers = append(g.closers, plan)
 	}
 	sites := make(map[string]*siteRuntime, len(cfg.Sites))
 	for i := range cfg.Sites {
@@ -630,6 +637,7 @@ func (s *Server) releaseBound() {
 		s.metrics = nil
 	}
 	s.gen.Load().closeNow()
+	s.closeCaches()
 	s.audit.Close(time.Second)
 }
 
@@ -746,6 +754,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// then closes; the owner of the process closes it at once with Audit().Close when it is done.
 	s.audit.SetFile(nil)
 	s.closeACME()
+	s.closeCaches()
 	s.reloadMu.Unlock()
 	return errors.Join(drain(errs)...)
 }

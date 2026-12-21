@@ -115,7 +115,7 @@ text when the file is shown.
 | `http.basic_auth_lockout` | http | The wrong password that locked the address out (`auth_failures` within `auth_lockout`). The 429 answers during the lock-out are not recorded. |
 | `http.htaccess_denied` | http | A 403 from `.htaccess`: `Require`/`Deny` rules, a `RewriteRule ... [F]`, and the request for a `.ht*` file. |
 | `http.client_ip_denied` | http | A `match client_ip` block that answers its own `return 403` or `return 401` (recorded when that answer is sent, not when a rewrite or a limit answers first). |
-| `tls.client_auth_denied` | http | A TLS handshake refused by a site's `client_auth` policy (`no_certificate`, `untrusted`, `depth`, `fingerprint`); see [mtls.md](mtls.md). |
+| `tls.client_auth_denied` | http | A TLS handshake refused by a site's `client_auth` policy (`no_certificate`, `untrusted`, `depth`, `fingerprint`, `subject`, `san`, `revoked`, `crl_missing`, `crl_expired`); see [mtls.md](mtls.md). |
 | `http.client_auth_misdirected` | http | A request on a connection that does not satisfy the site's current `client_auth` policy, answered 421 (`site_mismatch`, or the reason above when a reload or an expiry changed the answer). |
 | `http.proxy_protocol_denied` | http | A connection to a `proxy_protocol` listener from an address not in `proxy_protocol_from` (`untrusted_peer`), one whose header was invalid (`invalid_header`), and a request refused because a reload changed the listener's PROXY protocol settings (`policy_changed`). |
 | `audit.dropped` | audit | Records that were not written (below). |

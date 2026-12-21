@@ -96,6 +96,23 @@ func writeCacheStatus(w io.Writer, zones []control.CacheZone, asJSON bool) {
 			z.Zone, z.Entries, humanBytes(z.Bytes), humanBytes(z.MaxBytes), rate, z.Hits, z.Misses, z.Stale, z.Bypass, z.Evictions)
 	}
 	tw.Flush()
+	var disk []control.CacheZone
+	for _, z := range zones {
+		if z.DiskOn {
+			disk = append(disk, z)
+		}
+	}
+	if len(disk) > 0 {
+		fmt.Fprintln(w)
+		tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ZONE\tFILES\tDISK SIZE\tDISK LIMIT\tDISK HITS\tWRITTEN\tDROPPED\tERRORS\tDAMAGED\tSCANNING")
+		for _, z := range disk {
+			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%t\n",
+				z.Zone, z.DiskEntries, humanBytes(z.DiskBytes), humanBytes(z.DiskMaxBytes), z.DiskHits, z.DiskWrites,
+				z.DiskDropped, z.DiskErrors, z.DiskCorrupt, z.DiskScanning)
+		}
+		tw.Flush()
+	}
 }
 
 // humanBytes writes a size with a binary unit.

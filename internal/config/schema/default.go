@@ -406,7 +406,7 @@ func buildDefault() *Registry {
 		"The key must be readable only by the user that starts LOTUS (before it drops privileges). Anyone who can read it can impersonate the site.")
 	certificateKey.TenantForbidden = true
 	clientAuth := scalar("client_auth", "mode", Enum("off", "optional", "required"), "off",
-		"Asks https clients for a certificate (mutual TLS). required refuses a connection without a certificate that a client_ca authority signed; optional lets clients without one in, anonymously, but refuses a wrong one. PHP scripts read the result in SSL_CLIENT_VERIFY (SUCCESS or NONE) and, for a verified client, SSL_CLIENT_S_DN, SSL_CLIENT_I_DN, SSL_CLIENT_M_SERIAL and SSL_CLIENT_FINGERPRINT.",
+		"Asks https clients for a certificate (mutual TLS). required refuses a connection without a certificate that a client_ca authority signed; optional lets clients without one in, anonymously, but refuses a wrong one. Proxy backends get X-SSL-Client-* headers. PHP scripts read the result in SSL_CLIENT_VERIFY (SUCCESS or NONE) and, for a verified client, SSL_CLIENT_S_DN, SSL_CLIENT_I_DN, SSL_CLIENT_M_SERIAL and SSL_CLIENT_FINGERPRINT.",
 		"The check is made when the connection opens and again for every request, against the configuration current at that moment. A site that uses it must be on https listeners only, without HTTP/3. Responses of PHP and proxy sites are not cached while it is on.")
 	clientAuth.TenantForbidden = true
 	clientCA := &Directive{
@@ -426,6 +426,27 @@ func buildDefault() *Registry {
 		Since: since, Default: "any certificate the authority signed",
 		Description: "Accept only these client certificates: the SHA-256 fingerprints (64 hex digits, colons allowed) of the DER certificate. Applies on top of client_ca.",
 		Security:    "A certificate that is replaced (renewed) has a new fingerprint and is refused until the list is updated.",
+	}
+	clientSubjects := &Directive{
+		Name: "client_allow_subjects", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "names", Type: List(String(), 1)}},
+		Since: since, Default: "any certificate the authority signed",
+		Description: "Accept only client certificates whose subject is one of these distinguished names, written as in SSL_CLIENT_S_DN (RFC 2253, for example \"CN=alice,O=Acme\"). Applies on top of client_ca, and on top of the other client_allow_ lists.",
+		Security:    "The match is exact, attribute for attribute. A name does not say who signed the certificate: it is only as safe as the client_ca authorities, so use an authority that checks the names it signs.",
+	}
+	clientSANs := &Directive{
+		Name: "client_allow_sans", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "names", Type: List(String(), 1)}},
+		Since: since, Default: "any certificate the authority signed",
+		Description: "Accept only client certificates that carry one of these subject alternative names: dns:NAME (a leading *. matches one label), email:ADDRESS, uri:URI or ip:ADDRESS. Applies on top of client_ca, and on top of the other client_allow_ lists.",
+		Security:    "A name does not say who signed the certificate: it is only as safe as the client_ca authorities. Names are compared exactly (dns and email without regard to case).",
+	}
+	clientCRL := &Directive{
+		Name: "client_crl", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "paths", Type: List(String(), 1)}},
+		Since: since, Default: "none (revocation is not checked)",
+		Description: "Certificate revocation lists (PEM or DER files) of the client_ca authorities. With it, a client certificate whose serial number is on its issuer's list is refused, and so is one whose issuer has no current list: a missing or expired list refuses clients instead of letting a revoked certificate in.",
+		Security:    "Read at start and on reload only: replace the file and run `lotus reload` whenever the authority publishes a new list, and before the old one expires (its nextUpdate). Delta and indirect lists are not supported; a list must be signed by the issuer of the certificates it covers. Certificates listed in client_ca that are not authorities (pinned) are not checked against a list: remove them from client_ca instead.",
 	}
 	symlinks := scalar("symlinks", "policy", Enum("follow", "owner_match", "deny"), "owner_match",
 		"How symbolic links below the document root are treated: deny refuses them, owner_match follows a link only if the link and its target have the same owner, follow allows them. A link that leads outside the document root is always refused, and so is every absolute link, even one that points back inside; use relative links.",
@@ -486,7 +507,7 @@ func buildDefault() *Registry {
 	r.Define(CtxSite,
 		listeners, aliases, siteTLS, certificate, certificateKey, symlinks, dotfiles, root, index, route, logs, &siteLimits, secHeaders, &siteCompression,
 		errorPage, htOn, htAllow, htUnsupported, htRecheck, htAuthFailures, htAuthLockout, rateLimit,
-		clientAuth, clientCA, clientDepth, clientFP,
+		clientAuth, clientCA, clientDepth, clientFP, clientSubjects, clientSANs, clientCRL,
 	)
 
 	// ---- compression ----
@@ -521,6 +542,12 @@ func buildDefault() *Registry {
 		scalar("max_entry_size", "size", Size(1), "1mib",
 			"Largest response body that is stored. Larger responses are passed on and not kept. Must not exceed max_size.",
 			"Large entries squeeze out many small ones; keep it small unless the routes serve big files that are worth keeping."),
+		scalar("path", "folder", Path(), "none (memory only)",
+			"Turns on the disk tier: every stored response is also written to a file in this folder, and a response that memory dropped or that was stored before a restart is read back from it. Needs disk_max_size. A relative path is taken from the main configuration file's folder. Give each zone a folder of its own.",
+			"Files hold the responses as they were stored, including headers, so the folder is as sensitive as the cache. LOTUS creates it readable by its own user only and refuses a folder that others can write (on Windows it takes the folder's permissions). A checksum finds damaged files but can't tell a rewritten one from the original: keep other accounts out of the folder."),
+		scalar("disk_max_size", "size", Size(1<<20), "none",
+			"Most disk space the zone's files may use. When it is full the least recently used files are deleted. Needs path. Must not be smaller than max_entry_size.",
+			"The budget counts the files LOTUS knows about. Keep the folder on a disk that has room for it, and not on the disk that holds the system or the logs."),
 	)
 	r.Define(CtxRouteCache,
 		scalar("ttl", "duration", Duration(0), "0s",
@@ -532,6 +559,12 @@ func buildDefault() *Registry {
 		scalar("stale_if_error", "duration", Duration(0), "0s",
 			"How long past its lifetime an entry may still be served when the backend fails (500, 502, 503, 504 or no answer). With 0s a failing backend's errors are passed on. Responses with must-revalidate are never served stale.",
 			"Visitors may see old content while the backend is down. That is usually better than an error page."),
+		scalar("stale_while_revalidate", "duration", Duration(0), "0s",
+			"How long past its lifetime an entry is served at once while LOTUS refreshes it in the background (one refresh per URL, at most eight at a time in a zone). With 0s an expired entry is fetched again while the visitor waits. Responses with must-revalidate or s-maxage are never served this way.",
+			"The first visitor after an entry expires sees the old copy instead of waiting; changes show up one request later."),
+		scalar("revalidate", "duration", Duration(0), "0s",
+			"How long past its lifetime an entry that has an ETag or Last-Modified is kept so the backend can be asked whether it changed. If it did not (a 304 answer) the stored copy is kept without the body being sent again. With 0s expired entries are fetched in full. Not used when the visitor's request has conditions of its own.",
+			"The backend gets a conditional request (If-None-Match, If-Modified-Since); a backend that ignores them just sends the full response."),
 		scalar("lock_timeout", "duration", Duration(0), "5s",
 			"When several requests miss on the same URL at once, one goes to the backend and the others wait up to this long for its answer. 0s lets every request go to the backend.",
 			"Without the wait, a popular page that expires can send a burst of identical requests to the backend."),

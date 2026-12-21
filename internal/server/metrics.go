@@ -300,6 +300,7 @@ func (s *Server) WriteMetrics(w *metrics.Writer) {
 	w.Gauge("go_memstats_heap_inuse_bytes", "Bytes in in-use heap spans.", float64(m.HeapInuse))
 	w.Gauge("go_memstats_sys_bytes", "Bytes obtained from the system.", float64(m.Sys))
 	w.Counter("go_gc_cycles_total", "Completed garbage collection cycles.", float64(m.NumGC))
+	writeProcessMetrics(w, readProcess())
 }
 
 // writeCertificateMetrics reports when certificates expire: the ones loaded

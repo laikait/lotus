@@ -60,7 +60,13 @@ func TestUpgradeLeavesADeadNewProcessUnreaped(t *testing.T) {
 
 // killTree also ends the processes the killed process started, though they are in their own process groups.
 func TestKillTreeEndsTheChildren(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "set -m; sleep 300 & echo $!; wait")
+	// The test needs a shell whose job control gives the child its own process
+	// group; dash (Debian's /bin/sh) does not, so prefer bash.
+	shell := "sh"
+	if b, err := exec.LookPath("bash"); err == nil {
+		shell = b
+	}
+	cmd := exec.Command(shell, "-c", "set -m; sleep 300 & echo $!; wait")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +83,10 @@ func TestKillTreeEndsTheChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pgid, _ := syscall.Getpgid(child); pgid != child {
-		t.Fatalf("the child is in process group %d, want its own", pgid)
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		killTree(cmd.Process)
+		_ = cmd.Wait()
+		t.Skipf("this shell (%s) gives no job control; the child is in group %d, not its own. Install bash to run this test", shell, pgid)
 	}
 	killTree(cmd.Process)
 	_ = cmd.Wait()

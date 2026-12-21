@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/laikait/lotus/internal/cache"
 	"io"
 	"log/slog"
 	"net"
@@ -130,7 +131,13 @@ func (rt *siteRuntime) servePHP(final, out http.ResponseWriter, r *http.Request,
 		// The response cache answers repeated requests, and wraps what the script
 		// produces. The script's own failures and static files go to out, past it.
 		c.cache = nil
-		cc.serve(final, r, func(w http.ResponseWriter) { rt.servePHP(w, out, r, c) })
+		cc.serve(final, r, func(w http.ResponseWriter, req *http.Request) {
+			to := out
+			if cache.Background(req) {
+				to = w // a refresh nobody waits for
+			}
+			rt.servePHP(w, to, req, c)
+		})
 		return
 	}
 

@@ -6,8 +6,10 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -133,6 +135,8 @@ type CacheZone struct {
 	Name         string `json:"name"`
 	MaxSize      int64  `json:"max_size"`
 	MaxEntrySize int64  `json:"max_entry_size"`
+	Path         string `json:"path,omitempty"`          // the disk tier's folder; empty = memory only
+	DiskMaxSize  int64  `json:"disk_max_size,omitempty"` // the most the files may use
 }
 
 // Cookie modes of a route's cache.
@@ -148,7 +152,10 @@ type RouteCache struct {
 	TTL          Duration `json:"ttl"`
 	NegativeTTL  Duration `json:"negative_ttl"`
 	StaleIfError Duration `json:"stale_if_error"`
-	LockTimeout  Duration `json:"lock_timeout"`
+	// StaleWhileRevalidate and Revalidate: see cache.Options.
+	StaleWhileRevalidate Duration `json:"stale_while_revalidate"`
+	Revalidate           Duration `json:"revalidate"`
+	LockTimeout          Duration `json:"lock_timeout"`
 	// Cookies is CookiesBypassAny (the default), CookiesBypassNone or
 	// CookiesBypassNamed; with the last, BypassCookies lists the names (a
 	// trailing * matches a prefix).
@@ -390,6 +397,9 @@ type ClientAuth struct {
 	CAFiles      []string `json:"ca_files"`               // PEM files of the accepted authorities
 	VerifyDepth  int      `json:"verify_depth"`           // intermediates allowed; -1 = no limit
 	Fingerprints []string `json:"fingerprints,omitempty"` // allowed SHA-256 fingerprints of the leaf, lowercase hex
+	CRLFiles     []string `json:"crl_files,omitempty"`    // certificate revocation lists (PEM or DER) of the authorities
+	Subjects     []string `json:"subjects,omitempty"`     // allowed subject names of the leaf (RFC 2253 form)
+	SANs         []string `json:"sans,omitempty"`         // allowed subject alternative names: dns:, email:, uri:, ip:
 }
 
 // RateLimit is a token-bucket limit on requests.
@@ -567,4 +577,38 @@ func routesUsePHP(routes []Route) bool {
 		}
 	}
 	return false
+}
+
+// ParseClientSAN splits a client_allow_sans entry ("dns:*.a.example", "email:x@y", "uri:https://z/w",
+// "ip:192.0.2.1") into its kind and a normalised value: dns and email lowercased, ip in canonical form.
+func ParseClientSAN(entry string) (kind, value string, err error) {
+	kind, value, ok := strings.Cut(entry, ":")
+	if !ok || value == "" {
+		return "", "", fmt.Errorf("%q: write kind:value, with kind dns, email, uri or ip", entry)
+	}
+	switch kind {
+	case "dns":
+		value = strings.ToLower(strings.TrimSuffix(value, "."))
+		if strings.Contains(value, "*") && (!strings.HasPrefix(value, "*.") || strings.Contains(value[2:], "*") || !strings.Contains(value[2:], ".")) {
+			return "", "", fmt.Errorf("%q: a wildcard is only a whole first label, with at least two labels after it (*.example.com)", entry)
+		}
+	case "email":
+		if !strings.Contains(value, "@") {
+			return "", "", fmt.Errorf("%q: an e-mail address needs an @", entry)
+		}
+		value = strings.ToLower(value)
+	case "uri":
+		if !strings.Contains(value, ":") {
+			return "", "", fmt.Errorf("%q: a URI needs a scheme (https://...)", entry)
+		}
+	case "ip":
+		a, perr := netip.ParseAddr(value)
+		if perr != nil {
+			return "", "", fmt.Errorf("%q: not an IP address", entry)
+		}
+		value = a.Unmap().String()
+	default:
+		return "", "", fmt.Errorf("%q: the kind must be dns, email, uri or ip", entry)
+	}
+	return kind, value, nil
 }

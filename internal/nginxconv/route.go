@@ -168,7 +168,7 @@ func (c *conv) route(o *out, sc *scope, loc *Node, parent *pinfo, rc *routeCtx, 
 			c.includeNote(d)
 		case "proxy_set_header", "proxy_connect_timeout", "proxy_read_timeout", "fastcgi_read_timeout", "fastcgi_connect_timeout",
 			"proxy_cache_valid", "fastcgi_cache_valid", "proxy_cache_use_stale", "fastcgi_cache_use_stale", "proxy_cache_lock",
-			"fastcgi_cache_lock", "proxy_cache_lock_timeout", "fastcgi_cache_lock_timeout", "proxy_cache_key", "fastcgi_cache_key",
+			"fastcgi_cache_lock", "proxy_cache_revalidate", "fastcgi_cache_revalidate", "proxy_cache_background_update", "fastcgi_cache_background_update", "proxy_cache_lock_timeout", "fastcgi_cache_lock_timeout", "proxy_cache_key", "fastcgi_cache_key",
 			"proxy_cache_bypass", "fastcgi_cache_bypass", "proxy_no_cache", "fastcgi_no_cache", "limit_req_status":
 			// read where they take effect
 		default:
@@ -823,6 +823,26 @@ func (c *conv) routeCache(o *out, sc *scope, d *Node, kind string, hasProxy, has
 			c.flag(o, u, Approximated, "Nginx serves stale entries without a time limit; LOTUS serves them for up to an hour past their lifetime (stale_if_error)")
 		} else {
 			c.note(u, Ignored, "LOTUS refills an expired entry with one request while the others wait (lock_timeout)")
+		}
+	}
+	if r := sc.one(kind + "_cache_revalidate"); r != nil && len(r.Args) == 1 && r.Args[0] == "on" {
+		lines = append(lines, "revalidate 1h")
+		c.flag(o, r, Approximated, "Nginx revalidates an expired entry for as long as it stays in the zone; LOTUS keeps it up to an hour past its lifetime and asks the backend with If-None-Match / If-Modified-Since (revalidate)")
+	}
+	if b := sc.one(kind + "_cache_background_update"); b != nil && len(b.Args) == 1 && b.Args[0] == "on" {
+		updating := false
+		if u := sc.one(kind + "_cache_use_stale"); u != nil {
+			for _, a := range u.Args {
+				if a == "updating" {
+					updating = true
+				}
+			}
+		}
+		if updating {
+			lines = append(lines, "stale_while_revalidate 1h")
+			c.flag(o, b, Approximated, "Nginx serves the old copy while one request refreshes it in the background; LOTUS does the same for up to an hour past the lifetime (stale_while_revalidate), at most 8 refreshes at once per zone")
+		} else {
+			c.note(b, Ignored, "Nginx only serves the old copy during a background update when proxy_cache_use_stale has `updating`; this location does not, so nothing changes")
 		}
 	}
 	if l := sc.one(kind + "_cache_lock_timeout"); l != nil && len(l.Args) == 1 {

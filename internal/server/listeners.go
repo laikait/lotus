@@ -24,6 +24,14 @@ import (
 // as the service's stop.
 const listenerDrainTimeout = 30 * time.Second
 
+// HTTP/2 limits, a defence in depth on top of Go's defaults (250 streams, no write-progress limit). A visitor
+// may have this many requests running on one connection, and a connection that takes no byte of a response for
+// this long is closed (a client that stopped reading; write_timeout still bounds a whole response).
+const h2MaxConcurrentStreams = 100
+
+// h2WriteByteTimeout is a variable only so that a test can shorten it.
+var h2WriteByteTimeout = 30 * time.Second
+
 // newBoundListener makes the server for one listener of cfg. Nothing is bound to the network until bindTCP.
 func (s *Server) newBoundListener(cfg *model.Config, l model.Listener) *boundListener {
 	name := l.Name
@@ -38,6 +46,10 @@ func (s *Server) newBoundListener(cfg *model.Config, l model.Listener) *boundLis
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 		ConnState:         s.tracker.hook,
 		ConnContext:       s.tracker.connContext,
+		HTTP2: &http.HTTP2Config{
+			WriteByteTimeout:     h2WriteByteTimeout,
+			MaxConcurrentStreams: h2MaxConcurrentStreams,
+		},
 	}
 	if l.ProxyProtocol {
 		srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {

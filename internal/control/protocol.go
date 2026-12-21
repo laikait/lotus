@@ -157,6 +157,18 @@ type CacheZone struct {
 	Stored       uint64 `json:"stored"`
 	Evictions    uint64 `json:"evictions"`
 	Purged       uint64 `json:"purged"`
+
+	// The disk tier (zero when the zone has no folder).
+	DiskOn       bool   `json:"disk_on,omitempty"`
+	DiskEntries  int    `json:"disk_entries,omitempty"`
+	DiskBytes    int64  `json:"disk_bytes,omitempty"`
+	DiskMaxBytes int64  `json:"disk_max_bytes,omitempty"`
+	DiskScanning bool   `json:"disk_scanning,omitempty"`
+	DiskHits     uint64 `json:"disk_hits,omitempty"`
+	DiskWrites   uint64 `json:"disk_writes,omitempty"`
+	DiskDropped  uint64 `json:"disk_dropped,omitempty"`
+	DiskErrors   uint64 `json:"disk_errors,omitempty"`
+	DiskCorrupt  uint64 `json:"disk_corrupt,omitempty"`
 }
 
 // CertRenewParams are the parameters of lotus.cert.renew.

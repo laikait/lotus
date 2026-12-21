@@ -9,3 +9,4 @@ coverage.*
 .vscode/
 .DS_Store
 /.apptest-cache/
+soak-result.json

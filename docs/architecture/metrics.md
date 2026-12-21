@@ -78,9 +78,12 @@ address) is ever a label, so a client can't make the number of series grow.
 | `lotus_http_compressed_responses_total` | counter | `site`, `coding` (`br`, `zstd`, `gzip`) | responses compressed on the fly |
 | `lotus_http_compression_input_bytes_total`, `_output_bytes_total` | counter | `site` | body bytes before and after compression |
 | `lotus_compression_active`, `lotus_compression_skipped_busy_total` | gauge, counter | | compressions running now, and responses sent uncompressed because the limit was reached |
-| `lotus_cache_requests_total` | counter | `zone`, `result` (`hit`, `miss`, `stale`, `bypass`) | requests of cached routes; `stale` is an old copy that covered for a failing backend |
+| `lotus_cache_requests_total` | counter | `zone`, `result` (`hit`, `miss`, `stale`, `updating`, `bypass`) | requests of cached routes; `stale` is an old copy that covered for a failing backend, `updating` an old copy served while it is refreshed in the background |
 | `lotus_cache_entries`, `lotus_cache_size_bytes`, `lotus_cache_max_size_bytes` | gauge | `zone` | responses stored, the memory they use, the zone's limit |
+| `lotus_cache_revalidated_total` | counter | `zone` | conditional requests the backend answered with 304 (the stored copy was renewed) |
+| `lotus_cache_background_refreshes_total` | counter | `zone`, `result` (`started`, `skipped`) | background refreshes (`stale_while_revalidate`); skipped = another refresh of the URL was running or eight were |
 | `lotus_cache_stored_total`, `_evictions_total`, `_purged_total` | counter | `zone` | responses added, dropped to make room, removed by a purge or a write |
+| `lotus_cache_disk_*` | gauge, counter | `zone` | the disk tier of a zone that has a `path` (files, size, hits, writes, drops, errors, damaged files, scan state); listed in [cache.md](cache.md) |
 | `lotus_certificate_ready` | gauge | `name`, `source` (`file`, `acme`), `site` (files) | 1 if a certificate is loaded |
 | `lotus_certificate_expiry_timestamp_seconds` | gauge | same | when it expires |
 | `lotus_config_generation` | gauge | | the configuration number (1 at start, +1 per reload that changed it) |
@@ -89,6 +92,12 @@ address) is ever a label, so a client can't make the number of series grow.
 | `lotus_build_info` | gauge | `version`, `go_version` | always 1 |
 | `lotus_start_time_seconds`, `lotus_uptime_seconds` | gauge | | |
 | `go_goroutines`, `go_memstats_*`, `go_gc_cycles_total` | | | the Go runtime |
+| `process_resident_memory_bytes` | gauge | | resident memory (Linux: `/proc/self/stat`; Windows: working set) |
+| `process_open_fds` | gauge | | open descriptors (Linux: `/proc/self/fd`; Windows: handle count) |
+| `process_cpu_seconds_total` | counter | | user plus system CPU time |
+| `process_start_time_seconds` | gauge | | when the process started (seconds since the epoch) |
+
+The `process_*` series exist on Linux and Windows. On other systems (FreeBSD, macOS) they are left out, not reported as zero. A series the platform cannot read is left out too. The soak test ([soak-test.md](../soak-test.md)) watches the first two for leaks.
 
 Counters are kept per site and survive reloads. A site that is removed from the
 configuration stops being reported; one that is added again resumes counting

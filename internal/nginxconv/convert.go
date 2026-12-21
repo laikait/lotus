@@ -404,7 +404,9 @@ func (c *conv) contextDirective(o *out, sc *scope, n *Node, where string) {
 		"proxy_cache_use_stale", "proxy_cache_lock", "proxy_cache_lock_timeout", "proxy_cache_key", "proxy_cache_bypass",
 		"proxy_no_cache", "fastcgi_cache_valid", "fastcgi_cache_use_stale", "fastcgi_cache_lock", "fastcgi_cache_lock_timeout",
 		"fastcgi_cache_key", "fastcgi_cache_bypass", "fastcgi_no_cache", "fastcgi_read_timeout", "fastcgi_connect_timeout",
-		"proxy_pass", "fastcgi_pass", "ssl_certificate", "ssl_certificate_key", "server_name", "listen", "return", "rewrite":
+		"proxy_cache_revalidate", "fastcgi_cache_revalidate", "proxy_cache_background_update", "fastcgi_cache_background_update",
+		"proxy_pass", "fastcgi_pass", "ssl_certificate", "ssl_certificate_key", "server_name", "listen", "return", "rewrite",
+		"ssl_verify_client", "ssl_client_certificate", "ssl_crl", "ssl_verify_depth":
 		// inherited: reported where it takes effect
 	default:
 		c.generic(o, n)
@@ -472,8 +474,6 @@ var knownLost = map[string]string{
 	"map": "map blocks have no equivalent", "geo": "geo blocks have no equivalent", "split_clients": "no equivalent", "charset": "LOTUS has no charset directive outside .htaccess",
 	"auth_request": "subrequest authentication has no equivalent", "limit_conn": "per-location connection limits: only limits { max_connections_per_ip } exists, for the whole server",
 	"limit_conn_zone": "see limit_conn", "internal": "a prefix, exact or regex route can't be limited to internal redirects (only @name routes are)",
-	"ssl_verify_client": "client certificates are not supported", "ssl_client_certificate": "client certificates are not supported",
-	"ssl_crl": "client certificates are not supported", "ssl_verify_depth": "client certificates are not supported",
 	"access_by_lua_block": "Lua is not supported", "content_by_lua_block": "Lua is not supported", "sub_filter": "response rewriting has no equivalent",
 	"sub_filter_once": "", "sub_filter_types": "", "add_trailer": "response trailers can't be added", "more_set_headers": "third-party header module: use security_headers",
 	"mirror": "request mirroring has no equivalent", "image_filter": "no equivalent", "secure_link": "no equivalent", "stub_status": "see the metrics block (Prometheus)",
@@ -487,11 +487,11 @@ var knownLost = map[string]string{
 	"grpc_pass": "gRPC proxying is not supported", "memcached_pass": "no equivalent", "perl": "no equivalent", "perl_set": "no equivalent",
 	"valid_referers": "no equivalent", "referer_hash_bucket_size": "", "zone_sync": "no equivalent",
 	"mp4": "streaming modules are not supported", "flv": "streaming modules are not supported", "slice": "slice requests are not supported",
-	"proxy_cache_methods": "only GET and HEAD are cached", "proxy_cache_min_uses": "no equivalent", "proxy_cache_revalidate": "LOTUS does not revalidate cached responses yet",
-	"proxy_cache_background_update": "stale-while-revalidate is not implemented", "proxy_cache_convert_head": "", "proxy_store": "no equivalent",
+	"proxy_cache_methods": "only GET and HEAD are cached", "proxy_cache_min_uses": "no equivalent",
+	"proxy_cache_convert_head": "", "proxy_store": "no equivalent",
 	"proxy_bind": "no equivalent", "proxy_cookie_domain": "no equivalent", "proxy_cookie_path": "no equivalent", "proxy_method": "no equivalent",
-	"fastcgi_store": "no equivalent", "fastcgi_cache_revalidate": "LOTUS does not revalidate cached responses yet", "fastcgi_cache_methods": "only GET and HEAD are cached",
-	"fastcgi_cache_min_uses": "no equivalent", "fastcgi_cache_background_update": "stale-while-revalidate is not implemented",
+	"fastcgi_store": "no equivalent", "fastcgi_cache_methods": "only GET and HEAD are cached",
+	"fastcgi_cache_min_uses": "no equivalent",
 }
 
 // setLimit records a server-wide limit; a later value replaces an earlier one.

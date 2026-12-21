@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/laikait/lotus/internal/cache"
 	"io"
 	"log"
 	"log/slog"
@@ -107,6 +108,11 @@ func (rt *siteRuntime) serveProxy(final, out http.ResponseWriter, r *http.Reques
 			if reqID != "" {
 				h.Set("X-Request-Id", reqID)
 			}
+			if cid, on := clientAuthOf(in); on {
+				// Set from the verified certificate; copies the client sent were removed on the way in.
+				stripClientCertHeaders(h)
+				setClientIdentityHeaders(h, cid)
+			}
 			for _, ph := range a.ProxyHeaders {
 				if ph.Value == "" {
 					h.Del(ph.Name)
@@ -131,11 +137,15 @@ func (rt *siteRuntime) serveProxy(final, out http.ResponseWriter, r *http.Reques
 				rt.log.Warn("proxy: backend failed, served a stale cached response", "upstream", a.Proxy, "error", err)
 				return
 			}
-			rt.proxyFailure(out, req, a.Proxy, err)
+			target := out
+			if cache.Background(req) {
+				target = w // a refresh nobody waits for: its error page is not the client's
+			}
+			rt.proxyFailure(target, req, a.Proxy, err)
 		},
 	}
 	if cc != nil {
-		cc.serve(final, r, func(w http.ResponseWriter) { rp.ServeHTTP(w, r) })
+		cc.serve(final, r, func(w http.ResponseWriter, req *http.Request) { rp.ServeHTTP(w, req) })
 		return
 	}
 	rp.ServeHTTP(final, r)

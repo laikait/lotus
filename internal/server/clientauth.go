@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -44,19 +45,114 @@ const (
 	// maxCAHint is the most bytes of authority names sent to a client as a hint of which certificates to offer.
 	// The list has a 16-bit length in the protocol; a bigger bundle is used for verification all the same.
 	maxCAHint = 16 << 10
+	// Revocation lists: bytes of one file and lists of one site.
+	maxCRLFile = 8 << 20
+	maxCRLs    = 64
 )
 
 // clientAuthPolicy is a site's compiled client certificate policy.
 type clientAuthPolicy struct {
-	mode  string
-	pool  *x509.CertPool      // the authorities (CA certificates only)
-	pins  map[[32]byte]bool   // listed certificates that are not CAs: trusted as themselves, never as signers
-	depth int                 // intermediates allowed; -1 for no limit
-	fps   map[string]struct{} // allowed SHA-256 fingerprints; nil for any
-	hint  bool                // the authority names are short enough to send as a hint
+	mode     string
+	pool     *x509.CertPool      // the authorities (CA certificates only)
+	pins     map[[32]byte]bool   // listed certificates that are not CAs: trusted as themselves, never as signers
+	depth    int                 // intermediates allowed; -1 for no limit
+	fps      map[string]struct{} // allowed SHA-256 fingerprints; nil for any
+	hint     bool                // the authority names are short enough to send as a hint
+	crls     []*crlEntry         // revocation lists; none means revocation is not checked
+	subjects map[string]struct{} // allowed subject names (RFC 2253 form); nil for any
+	sans     []sanRule           // allowed subject alternative names; nil for any
 
 	mu   sync.Mutex
 	seen map[[32]byte]verifiedChain // successful verifications, by the certificates presented
+}
+
+// crlEntry is a parsed revocation list with its revoked serial numbers.
+type crlEntry struct {
+	list    *x509.RevocationList
+	revoked map[string]struct{} // serial numbers in decimal
+}
+
+// loadCRLs reads the revocation lists of a site (PEM "X509 CRL" blocks or one DER list per file).
+func loadCRLs(files []string) ([]*crlEntry, error) {
+	var out []*crlEntry
+	for _, name := range files {
+		f, err := os.Open(name)
+		if err != nil {
+			return nil, fmt.Errorf("client_crl: %w", err)
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxCRLFile+1))
+		f.Close()
+		if err != nil {
+			return nil, fmt.Errorf("client_crl %s: %w", name, err)
+		}
+		if len(data) > maxCRLFile {
+			return nil, fmt.Errorf("client_crl %s: the file is larger than %d bytes", name, maxCRLFile)
+		}
+		var ders [][]byte
+		for rest := data; ; {
+			var block *pem.Block
+			block, rest = pem.Decode(rest)
+			if block == nil {
+				break
+			}
+			if block.Type == "X509 CRL" {
+				ders = append(ders, block.Bytes)
+			}
+		}
+		if len(ders) == 0 {
+			ders = [][]byte{data} // a DER file
+		}
+		for _, der := range ders {
+			l, err := x509.ParseRevocationList(der)
+			if err != nil {
+				return nil, fmt.Errorf("client_crl %s: not a revocation list: %w", name, err)
+			}
+			e := &crlEntry{list: l, revoked: make(map[string]struct{}, len(l.RevokedCertificateEntries))}
+			for _, r := range l.RevokedCertificateEntries {
+				e.revoked[r.SerialNumber.String()] = struct{}{}
+			}
+			if out = append(out, e); len(out) > maxCRLs {
+				return nil, fmt.Errorf("client_crl: more than %d lists", maxCRLs)
+			}
+		}
+	}
+	return out, nil
+}
+
+// checkRevocation looks at every certificate of chain that has an issuer in it. The leaf's issuer must have a
+// current list (no list or only an expired one refuses the client: failing open would let a revoked certificate
+// in); an intermediate is checked when its issuer has a list, and an expired list is refused the same way. It
+// returns the earliest nextUpdate of the lists it used (zero when none), which bounds how long the result may
+// be reused.
+func (p *clientAuthPolicy) checkRevocation(chain []*x509.Certificate, now time.Time) (time.Time, *clientAuthError) {
+	var end time.Time
+	for i := 0; i+1 < len(chain); i++ {
+		cert, issuer := chain[i], chain[i+1]
+		var current, expired int
+		for _, e := range p.crls {
+			if !bytes.Equal(e.list.RawIssuer, issuer.RawSubject) || e.list.CheckSignatureFrom(issuer) != nil {
+				continue
+			}
+			if now.Before(e.list.ThisUpdate) || (!e.list.NextUpdate.IsZero() && !now.Before(e.list.NextUpdate)) {
+				expired++
+				continue
+			}
+			current++
+			if _, gone := e.revoked[cert.SerialNumber.String()]; gone {
+				return time.Time{}, &clientAuthError{"revoked"}
+			}
+			if !e.list.NextUpdate.IsZero() && (end.IsZero() || e.list.NextUpdate.Before(end)) {
+				end = e.list.NextUpdate
+			}
+		}
+		switch {
+		case expired > 0 && current == 0:
+			return time.Time{}, &clientAuthError{"crl_expired"}
+		case current == 0 && i == 0:
+			return time.Time{}, &clientAuthError{"crl_missing"}
+		}
+	}
+	return end, nil
 }
 
 type verifiedChain struct {
@@ -134,6 +230,23 @@ func newClientAuthPolicy(ca *model.ClientAuth) (*clientAuthPolicy, error) {
 	// A listed certificate that is not a CA (pinned) would be advertised as if its subject were an issuer, which a
 	// client takes to mean it has nothing to offer: no hint then.
 	p.hint = allCA && names <= maxCAHint
+	var err error
+	if p.crls, err = loadCRLs(ca.CRLFiles); err != nil {
+		return nil, err
+	}
+	if len(ca.Subjects) > 0 {
+		p.subjects = make(map[string]struct{}, len(ca.Subjects))
+		for _, s := range ca.Subjects {
+			p.subjects[s] = struct{}{}
+		}
+	}
+	for _, s := range ca.SANs {
+		kind, value, err := model.ParseClientSAN(s)
+		if err != nil {
+			return nil, fmt.Errorf("client_allow_sans: %w", err)
+		}
+		p.sans = append(p.sans, sanRule{kind, value})
+	}
 	if len(ca.Fingerprints) > 0 {
 		p.fps = make(map[string]struct{}, len(ca.Fingerprints))
 		for _, fp := range ca.Fingerprints {
@@ -196,8 +309,10 @@ func (p *clientAuthPolicy) verify(cs *tls.ConnectionState, now time.Time) (*clie
 			return nil, &clientAuthError{"untrusted"}
 		}
 	}
-	// The chains that satisfy the depth rule; the client is accepted for as long as the best of them is valid.
+	// The chains that satisfy the depth rule and the revocation lists; the client is accepted for as long as the
+	// best of them is valid.
 	var best time.Time
+	var refusal *clientAuthError
 	for _, chain := range chains {
 		if p.depth >= 0 && len(chain)-2 > p.depth { // the leaf and the authority are not intermediates
 			continue
@@ -208,11 +323,26 @@ func (p *clientAuthPolicy) verify(cs *tls.ConnectionState, now time.Time) (*clie
 				end = c.NotAfter
 			}
 		}
+		if len(p.crls) > 0 && len(chain) > 1 {
+			crlEnd, err := p.checkRevocation(chain, now)
+			if err != nil {
+				if refusal == nil || err.reason == "revoked" {
+					refusal = err
+				}
+				continue
+			}
+			if !crlEnd.IsZero() && crlEnd.Before(end) {
+				end = crlEnd
+			}
+		}
 		if end.After(best) {
 			best = end
 		}
 	}
 	if best.IsZero() {
+		if refusal != nil {
+			return nil, refusal
+		}
 		return nil, &clientAuthError{"depth"}
 	}
 	sum := sha256.Sum256(leaf.Raw)
@@ -225,6 +355,14 @@ func (p *clientAuthPolicy) verify(cs *tls.ConnectionState, now time.Time) (*clie
 	id := &clientIdentity{
 		subject: dnString(leaf.RawSubject, leaf.Subject), issuer: dnString(leaf.RawIssuer, leaf.Issuer),
 		serial: strings.ToUpper(leaf.SerialNumber.Text(16)), fingerprint: fp,
+	}
+	if p.subjects != nil {
+		if _, ok := p.subjects[id.subject]; !ok {
+			return nil, &clientAuthError{"subject"}
+		}
+	}
+	if p.sans != nil && !p.sanAllowed(leaf) {
+		return nil, &clientAuthError{"san"}
 	}
 	from := now.Round(0) // wall clock only: a clock that jumps forward or back ends the reuse
 	until := from.Add(verifyCacheTTL)
@@ -374,6 +512,19 @@ func stripClientCertHeaders(h http.Header) {
 	}
 }
 
+// setClientIdentityHeaders tells a proxy backend who the client is (nil id: no certificate was offered).
+func setClientIdentityHeaders(h http.Header, id *clientIdentity) {
+	if id == nil {
+		h.Set("X-SSL-Client-Verify", "NONE")
+		return
+	}
+	h.Set("X-SSL-Client-Verify", "SUCCESS")
+	h.Set("X-SSL-Client-S-DN", id.subject)
+	h.Set("X-SSL-Client-I-DN", id.issuer)
+	h.Set("X-SSL-Client-Serial", id.serial)
+	h.Set("X-SSL-Client-Fingerprint", id.fingerprint)
+}
+
 // clientAuthRefusedAudit records a handshake the policy refused.
 func clientAuthRefusedAudit(a *audit.Log, listener, site string, remote string, reason string) {
 	var ip string
@@ -382,4 +533,49 @@ func clientAuthRefusedAudit(a *audit.Log, listener, site string, remote string, 
 	}
 	a.Record(audit.Record{Event: "tls.client_auth_denied", Channel: audit.ChannelHTTP, SourceIP: ip,
 		Site: site, Listener: listener, Outcome: audit.Denied, Reason: reason})
+}
+
+// sanRule is one allowed subject alternative name.
+type sanRule struct{ kind, value string }
+
+// sanAllowed reports whether the certificate carries a name the policy lists.
+func (p *clientAuthPolicy) sanAllowed(c *x509.Certificate) bool {
+	for _, r := range p.sans {
+		switch r.kind {
+		case "dns":
+			for _, n := range c.DNSNames {
+				if dnsMatch(r.value, strings.ToLower(strings.TrimSuffix(n, "."))) {
+					return true
+				}
+			}
+		case "email":
+			for _, n := range c.EmailAddresses {
+				if strings.ToLower(n) == r.value {
+					return true
+				}
+			}
+		case "uri":
+			for _, u := range c.URIs {
+				if u.String() == r.value {
+					return true
+				}
+			}
+		case "ip":
+			for _, ip := range c.IPAddresses {
+				if a, ok := netip.AddrFromSlice(ip); ok && a.Unmap().String() == r.value {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// dnsMatch compares an allowed name (lowercase; "*." covers exactly one label) with a certificate's name.
+func dnsMatch(allowed, name string) bool {
+	if rest, ok := strings.CutPrefix(allowed, "*."); ok {
+		label, tail, found := strings.Cut(name, ".")
+		return found && label != "" && !strings.Contains(label, "*") && tail == rest
+	}
+	return allowed == name
 }

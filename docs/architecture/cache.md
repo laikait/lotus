@@ -1,7 +1,7 @@
 # Response cache
 
-Status: built for routes that proxy (`proxy`) or run PHP (`php`). Not built: a disk
-tier, background revalidation (`stale-while-revalidate`), revalidating a stale entry
+Status: built for routes that proxy (`proxy`) or run PHP (`php`), with an optional disk
+tier (2026-12-20, "The disk tier" below). Not built: background revalidation (`stale-while-revalidate`), revalidating a stale entry
 with the backend (`If-None-Match`), purge by tag, a custom cache key, caching of
 static files (the operating system already caches those), sharing a cache between
 LOTUS processes.
@@ -13,7 +13,7 @@ visitors a second and one that serves thousands from memory.
 
 ## Configuration
 
-A **zone** is a memory budget. It belongs to the server (only an administrator can
+A **zone** is a memory budget, and with `path` also a folder on disk. It belongs to the server (only an administrator can
 define one). A route uses a zone by naming it.
 
 ```
@@ -21,6 +21,8 @@ server {
     cache "pages" {
         max_size 256mib            # default 64mib
         max_entry_size 4mib        # default 1mib
+        path "/var/cache/lotus/pages"   # optional: keep a copy on disk
+        disk_max_size 10gib             # required with path
     }
 
     site "example.com" {
@@ -30,6 +32,8 @@ server {
                 ttl 5m                       # for responses that give no lifetime of their own
                 negative_ttl 30s             # the same for 404 and 410 (default: not kept)
                 stale_if_error 1h            # serve an old copy when the backend fails
+                revalidate 1h                # ask the backend "has it changed?" instead of fetching in full
+                stale_while_revalidate 30s   # serve the old copy at once, refresh in the background
                 lock_timeout 5s              # one request fetches, the others wait
                 bypass_cookies [ "wordpress_logged_in_*", "PHPSESSID" ]
             }
@@ -45,9 +49,13 @@ produced is kept.
 |---|---|---|
 | `max_size` | `64mib` | Memory for the zone's bodies, headers and bookkeeping, together with responses that are being copied. When it is full the least recently used entries go. |
 | `max_entry_size` | `1mib` | Largest body that is kept. Bigger responses are passed on and not stored. Can't exceed `max_size`. |
+| `path` | none | A folder for the disk tier (see below). A relative path is taken from the main configuration file's folder. Every zone needs a folder of its own, and none may lie inside another's. |
+| `disk_max_size` | none | The most disk space the zone's files may use. Needed with `path` and the other way round. Can't be smaller than `max_entry_size`. |
 | `ttl` | `0s` | Lifetime of a response that has none of its own. With `0s`, only responses that say how long they are good for (`max-age`, `s-maxage`, `Expires`) are kept. |
 | `negative_ttl` | `0s` | The same for 404 and 410. |
 | `stale_if_error` | `0s` | How long past its lifetime an entry may still be served when the backend fails. |
+| `stale_while_revalidate` | `0s` | How long past its lifetime an entry is served at once (`X-Cache: STALE`) while a refresh runs in the background. |
+| `revalidate` | `0s` | How long past its lifetime an entry that has an `ETag` or `Last-Modified` is kept so the backend can be asked whether it changed (see below). |
 | `lock_timeout` | `5s` | How long a request waits for one that is fetching the same URL. `0s` turns waiting off. |
 | `bypass_cookies` | `any` | `any`: a request with a cookie never uses the cache. `none`: cookies are ignored. A list: only the named cookies matter (a trailing `*` matches a prefix). |
 
@@ -72,7 +80,8 @@ to make every request reach the backend.
 **Writes invalidate.** A successful `POST`, `PUT`, `PATCH` or `DELETE` (status 200 to
 399) to a URL removes everything stored for that path (every query string, scheme and
 variant), as RFC 9111 section 4.4 asks. Pages that list or show the thing that
-changed show it at once.
+changed show it at once. A response whose fetch **began before** such a write (or before
+a purge) is not stored when it ends: it may have been made from what the write replaced.
 
 ## What is stored
 
@@ -127,6 +136,58 @@ backend's real answer and are passed on. A response with `must-revalidate` is ne
 served stale. A failure inside PHP's own gateway (FastCGI unreachable) is not covered;
 a script that returns a 5xx is.
 
+## Asking the backend: revalidation
+
+With `revalidate`, an entry that has an `ETag` or a `Last-Modified` is kept that long
+past its lifetime. The next request sends the backend a conditional request
+(`If-None-Match` with the stored `ETag`, `If-Modified-Since` with the stored
+`Last-Modified`, replacing any such header of the visitor's). If the backend answers
+`304 Not Modified` the stored copy is kept and gets a new lifetime, without the body
+travelling again; the visitor gets the stored response with `X-Cache: REVALIDATED`.
+If the backend sends a new response (`200`) it replaces the copy as usual (`MISS`).
+A backend that ignores conditions simply sends the full response.
+
+The headers of the 304 replace the same headers of the stored response, except those
+that describe the body (`Content-Type`, `Content-Encoding`, `Content-Language`,
+`Content-Range`, `Vary`) and the per-response ones (`Date`, `Age`, `Content-Length`,
+hop-by-hop). The lifetime is worked out again from the merged headers (counting the 304's `Age`, when
+the backend is a cache itself), so a 304 with a new `Cache-Control: max-age` changes it;
+a 304 that says `no-store` or `private` removes the copy from memory and disk and LOTUS
+asks again in full. A 304 that does not match the stored response (a different `ETag`, a
+`Set-Cookie`, a changed `Vary`) is not used: LOTUS asks again without conditions. A
+response with `must-revalidate` or `s-maxage` is asked about this way but is never
+served without asking (see below).
+
+A request that carries conditions of its own (`If-None-Match`, `If-Modified-Since`,
+`If-Match`, `If-Unmodified-Since`, `If-Range`) is not revalidated this way: the
+visitor's conditions go to the backend unchanged and the response is handled as a
+miss. A full answer that varies on other headers than the copy it replaces (a new
+`Vary`) replaces that copy; the entry that was looked up is always the one replaced, and
+only if it is still the stored one: a response that was stored meanwhile (a request that
+missed at the same time) is never overwritten by a slower one.
+
+## Serving the old copy while refreshing
+
+With `stale_while_revalidate`, a GET (not a Range request) for an entry within that
+window past its lifetime is answered at once from the old copy (`X-Cache: STALE`) and
+a refresh starts in the background: a conditional request when `revalidate` applies,
+otherwise a full one. Only one refresh per URL runs, at most eight run in a zone
+(further stale requests are served the old copy and start nothing), and a refresh that
+has not finished after a minute is cut. The refresh runs on a copy of the request that
+is no longer tied to the visitor (it goes on when the visitor is gone), without a
+body and without conditions. If it fails, nothing changes: the copy stays and the next
+stale request tries again. A refresh that began before a purge, or before a write to
+the URL, is not stored, and it never replaces a copy that was stored after it began.
+A visitor's own conditions (`If-None-Match` and so on) are answered from the old copy like
+any other stale answer, so a visitor whose ETag matches the old copy gets a 304 and sees
+the change on the next request. Responses with `must-revalidate` or `s-maxage` are never served stale (RFC 9111 treats
+`s-maxage` as `proxy-revalidate`), neither here nor by `stale_if_error`.
+
+The windows are measured from the end of the lifetime and are read from the current
+configuration, so shortening one at a reload takes effect at once; an entry is kept
+for the longest window that applied when it was stored, and is removed when that
+passes.
+
 ## One fetch for many requests
 
 When a popular page expires, hundreds of requests may ask for it in the same
@@ -138,6 +199,66 @@ uncacheable page does not queue its visitors. A waiter that has waited
 `lock_timeout` goes to the backend without storing. When the backend failed and an
 old copy exists, the waiters get that copy.
 
+## The disk tier
+
+With `path` and `disk_max_size`, a zone keeps its responses on disk as well as in memory:
+
+- Every response the memory tier stores is written to a file in the background. The
+  client never waits for the write.
+- A request looks in memory first, then in the disk index. A response found on disk
+  is read back, answered (`X-Cache: HIT`, or `STALE` for a backend failure) and put
+  into memory, so the next request is a memory hit. This is what makes a cache of
+  more than `max_size` worthwhile, and what keeps it across a restart.
+- A restart (or a new binary: `lotus upgrade`) finds the files again. A scan reads
+  their descriptions in the background; the server answers at once, and responses are
+  found on disk as the scan goes. A file that is past its stale window, damaged,
+  not named after what it holds, or too big for `max_entry_size` is deleted by the
+  scan. `lotus_cache_disk_scanning` is 1 meanwhile.
+- When the files use more than `disk_max_size`, the least recently used go first.
+  After a restart, "recently used" is the file's modification time.
+- A purge or a write to a URL removes the files too, and counts a response that is in
+  both tiers once. Before a purge returns, nothing it matched can be served.
+- Only responses that fit `max_entry_size` are kept, in either tier. The disk tier is
+  not a place for big files.
+
+**A file** is named by the SHA-256 of the key (scheme, host, path, query, the `Vary`
+headers and their values) and lives in a sub-folder named by its first two letters:
+`ab/ab12....lc`. Nothing a client sent becomes part of a path. A file holds a magic
+number, its description (status, headers, times, the key) as JSON, the body, and a
+SHA-256 over all of it. A file is written to `tmp/` first and renamed, so a crash
+leaves either the old file or the new one. A file that fails any check (length,
+checksum, a name that is not the hash of its own key) is deleted and counts as a miss.
+
+**Safety of the folder.** LOTUS creates the folder with mode 0700 and its files with
+0600, refuses a folder that is a link, not a folder, or writable by the group or by
+others (Linux, FreeBSD, macOS); the scan skips links inside it. On Windows it
+takes the folder's permissions: give it to the LOTUS account only. The checksum finds
+damage; it cannot tell a rewritten file from the original, so anyone who can write to
+the folder can make LOTUS serve what they like. Keep other accounts out of it.
+
+`lotus cache status` shows a second table for such zones. Metrics:
+
+| Series | Type | Meaning |
+|---|---|---|
+| `lotus_cache_disk_entries{zone}`, `_disk_size_bytes`, `_disk_max_size_bytes` | gauge | files, the space they use, the limit |
+| `lotus_cache_disk_hits_total{zone}` | counter | responses sent that were read from a file (a stale file that was not needed because the backend answered is not counted) |
+| `lotus_cache_disk_writes_total{zone}` | counter | files written |
+| `lotus_cache_disk_dropped_total{zone}` | counter | writes given up: more than 32 MiB waiting, a full queue, or a purge came first (the response was served anyway) |
+| `lotus_cache_disk_errors_total{zone}` | counter | writes that failed (full disk, permissions) |
+| `lotus_cache_disk_corrupt_total{zone}` | counter | damaged files found and deleted |
+| `lotus_cache_disk_evictions_total{zone}` | counter | files deleted to stay within `disk_max_size` |
+| `lotus_cache_disk_scanning{zone}` | gauge | 1 while the start-up scan runs |
+
+A reload that changes `disk_max_size` resizes in place (a smaller limit deletes files
+at once). A reload that changes `path` opens the new folder before anything is
+published (it is not scanned until the new configuration is live); a folder that can't be
+used fails the reload with the old configuration still in place, and a reload that fails
+for any other reason drops what it prepared: no zone is added, no folder switched. The old
+folder's files are left where they are. A folder belongs to one zone at a time: a second
+zone naming it, under another spelling or through a link, is refused. Taking `path` out turns the tier off the same way; nothing is
+deleted. A zone that is removed from the configuration closes its tier and keeps its
+files.
+
 ## Compression
 
 Compression (`compression.md`) sits outside the cache: a stored page is kept as the backend
@@ -146,7 +267,7 @@ answered from the stored bytes and is not compressed.
 
 ## Headers
 
-- `X-Cache: HIT | MISS | STALE | BYPASS`. A backend's own `X-Cache` is replaced.
+- `X-Cache: HIT | MISS | STALE | REVALIDATED | BYPASS`. A backend's own `X-Cache` is replaced.
 - `Age` on a stored response: seconds since it was made (the backend's own `Age`
   counts).
 - Headers the server sets itself (`Server`, the site's `security_headers`) are never
@@ -215,7 +336,46 @@ of not storing:
 
 ## Limits
 
-- Memory only. A restart empties the cache (a reload does not).
+- The disk tier is write-through and keeps only responses up to `max_entry_size`; there is
+  no separate (larger) limit for disk, and bodies are read whole into memory.
+- A purge deletes files one by one while the disk index is locked. A purge of hundreds of
+  thousands of files holds up requests that need the disk (memory hits go on) for as long
+  as the file system takes to delete them. After a crash in the middle of a purge a few
+  matched files can remain, and the next start would serve them; a purge that returned
+  is complete.
+- The start-up scan holds an index record in memory per file (about 300 bytes plus the
+  length of the host name and path) and sorts the records once at its end, which pauses
+  disk lookups for well under a second per million files. Lookups during the scan only
+  see the files read so far.
+- A purge or a write to a URL made while the start-up scan is still running is remembered
+  in memory. The scan finishes applying it even when LOTUS is told to stop meanwhile, for as
+  long as the two seconds that a stop allows; after that the files not yet seen can come
+  back at the next start. The scan normally ends within seconds.
+- A file that cannot be deleted (on Windows while it is being read; on Unix for lack of
+  permission) is taken out of the index, counted in `_errors_total`, kept in the disk size
+  and retried every few seconds. If LOTUS stops before that succeeds, the next start finds
+  the file again.
+- While the scan runs the disk budget is not applied (it does not know every file yet); it
+  is applied when the scan ends. At most 8 files are read at a time, and requests for the
+  same file share one read.
+- A stop gives the queued writes two seconds; what is still queued is lost (it was served
+  anyway). A reload that moves a zone to another folder does the same for the old tier.
+- A file that the scan could not read (a transient I/O error) is not indexed, so a purge
+  does not see it; it is found by the next start. A purge made while the scan runs reports
+  only what the index held at that moment, not the files the scan deleted afterwards.
+- A response whose headers or key are not valid UTF-8 is kept in memory only (the file
+  format is JSON and would change them).
+- A new configuration is published before its disk changes are applied (a moment, while
+  the old tier closes); a write to a URL in that moment is applied to the old tier.
+- A file in use cannot be replaced on Windows: that write fails (counted in `_errors_total`)
+  and the older copy stays.
+- The files are not encrypted, and the scan trusts what the folder holds up to the checks
+  above. Two LOTUS processes on one folder are not supported: they would not see each
+  other's purges. That includes the moments of a `lotus upgrade`: the old process still writes
+  what it had queued, and a purge made in the new process in that time can be undone by it.
+- `proxy_cache_path` in `lotus compat nginx convert` still becomes a memory zone.
+- The folder is set in the configuration files only; the Cache page of the panel does not
+  show or change it.
 - Entries expire lazily: an expired entry that nobody asks for stays until the space
   is needed.
 - A stale entry is replaced after a miss, not refreshed in the background, and not
@@ -226,3 +386,23 @@ of not storing:
   like that.
 - One lock guards a zone. Hits take it for a map lookup and a list update; zones for
   unrelated sites can be separate to share nothing.
+- Revalidation and background refresh are for plain GET requests. A HEAD or Range request
+  for an old entry is answered by the normal rules (a fetch, or the old copy only when the
+  backend fails).
+- A visitor's own `Cache-Control: no-cache` or `max-age=0` is not looked at (as before).
+  A response that is already expired when it arrives (`max-age=0`, or a `Age` that uses
+  its lifetime up) is not stored, so it can't be revalidated later.
+- A 304 whose `Vary` differs from the stored one is not used (LOTUS asks again in full).
+- Files on the disk tier carry the time LOTUS stored them as well as the response's own
+  age; of two files of one key the later one wins. Files written before this was added
+  are ordered by the response's own time.
+- A background refresh that comes after a reload talks to the upstream of the
+  configuration it started under; if that is gone it fails and nothing changes.
+- A stored copy that was read from the disk tier by several requests at once is renewed
+  only through the request that put it into memory; the others see the renewal at their
+  next request.
+- `lotus compat nginx convert` maps `proxy_cache_revalidate on` to `revalidate 1h`
+  and `proxy_cache_background_update on` (with `updating` in
+  `proxy_cache_use_stale`) to `stale_while_revalidate 1h`, both flagged as
+  approximated: Nginx keeps an expired entry for as long as it stays in the
+  zone, LOTUS for the window you set. The `fastcgi_` forms are mapped the same way.

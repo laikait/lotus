@@ -21,8 +21,16 @@ The tool starts the `lotus` program you give it (so you measure the binary you w
 | `static-gzip` | a 100 KiB text file with `Accept-Encoding: gzip` | on-the-fly compression |
 | `proxy` | a proxied 1 KiB answer | the proxy path, with a keep-alive connection to the backend |
 | `proxy-cached` | the same answer, served from the response cache | the cache hit path |
+| `tls-ping` | `GET /ping` over TLS 1.3 and HTTP/1.1, connections reused | the cost of encryption on a warm connection |
+| `tls-handshake` | the same, a new connection and handshake for every request | the cost of a handshake (a self-signed ECDSA P-256 certificate) |
+| `h2-ping` | the same over HTTP/2 | one connection carries all workers' requests as streams: HTTP/2's framing cost, and no connection-per-worker parallelism |
+| `h2-static-100k` | a 100 KiB file over HTTP/2 | large bodies through HTTP/2 flow control |
+| `php-fcgi` | `GET /hello.php`, answered by a FastCGI stub in the bench process (1 KiB) | LOTUS's FastCGI side: script lookup, parameters, connection to the backend. **Not PHP**: real PHP is slower and varies with the application |
+| `h3-ping` | the same over HTTP/3 (QUIC over UDP, one connection) | HTTP/3's cost; the client is quic-go, so client CPU is part of the number |
+| `h3-static-100k` | a 100 KiB file over HTTP/3 | large bodies over QUIC |
 | `not-found` | a 404 | the error path |
 
+The TLS scenarios talk to a second site (`secure.bench.test`, manual certificate made at start) on a loopback https listener; the client does not verify the certificate. A TLS or HTTP/2 scenario whose answer did not come over TLS, or not over HTTP/2 (or HTTP/3) when it should, counts as failed. Client and server share the machine's CPUs, and Go's HTTP/2 client is itself a cost; compare runs of the same scenario, not scenarios with each other. The HTTP/3 scenarios use the quic-go client against the same port number over UDP; its CPU use is part of the number.
 Per scenario it reports requests per second, latency percentiles (p50, p90, p99, max) measured from sending the request to reading the last byte of the body, and megabytes per second of body. A scenario with any failed request (connection errors, 5xx, an unexpected 4xx) is marked and the run exits with 2: its numbers say nothing.
 
 `-json` writes the results with the machine description (OS, architecture, CPU count, Go version, LOTUS version). `-baseline file` compares a run with such a file and exits with 3 if a scenario got more than `-max-rps-drop` percent (default 25) fewer requests per second or more than `-max-p99-rise` percent (default 50) higher p99. Runs from different machines are not compared at all.
@@ -57,9 +65,13 @@ The one number worth acting on was `static-1k` on Windows, about a fifth of `pin
 
 These runs were short and on a shared machine; they are a starting point, not a result to quote.
 
+## Memory per idle connection
+
+After the scenarios, on Linux, the tool starts a fresh server for each of two runs (plain HTTP and TLS), opens 8,000 connections (`-idle N`; `0` turns it off), sends one request on each, keeps them open and idle, and compares the server's resident memory (`VmRSS`) before and after. It checks that the server did not close the connections. First look on a shared machine: about 13 KiB per plain connection and about 32 KiB per TLS connection. These are resident-memory figures, so they include slack from the Go garbage collector; with a few thousand connections or fewer that slack is larger than the signal, which is why the default is high. The results go into the JSON file under `memory`; they are not compared with a baseline yet.
+
 ## What is not here
 
 - A published results page for a fixed reference machine (needs a dedicated machine and a procedure for it).
 - A CI gate. CI runners are shared and noisy; a gate with the 25% and 50% limits would fail at random. It needs either a self-hosted runner or a longer, repeated measurement with a statistical test. Until then `-baseline` is a local tool.
-- Scenarios for TLS, HTTP/2, HTTP/3, PHP, WebSocket and many connections at once (10,000 idle connections: memory per connection).
+- WebSocket scenarios, HTTP/3 loss or migration, real PHP (the `php-fcgi` scenario uses a stub), and many connections that are *busy* at once.
 - Memory and GC measurements (`GOMEMLIMIT`, cache size against pause times), which the spec asks for in §13.2.

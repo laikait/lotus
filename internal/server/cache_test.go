@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +19,7 @@ import (
 	"github.com/laikait/lotus/internal/cache"
 	"github.com/laikait/lotus/internal/config/model"
 	"github.com/laikait/lotus/internal/fastcgi/fcgitest"
+	"github.com/laikait/lotus/internal/metrics"
 )
 
 // ---- helpers ----
@@ -770,5 +775,412 @@ func TestCacheForPHPDoesNotStoreFailures(t *testing.T) {
 	}
 	if resp, _ := p.get(t, "/app.php"); xc(resp) != "HIT" {
 		t.Fatalf("%s", xc(resp))
+	}
+}
+
+// ---- the disk tier ----
+
+func diskZone(t *testing.T) model.CacheZone {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "cache")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	z := testZone()
+	z.Path, z.DiskMaxSize = dir, 64<<20
+	return z
+}
+
+func waitDiskFiles(t *testing.T, h *harness, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		infos, _ := h.srv.Caches("pages")
+		if len(infos) == 1 && !infos[0].Disk.Scanning && infos[0].Disk.Entries >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the disk tier did not reach %d files: %+v", n, infos)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestCacheDiskTierSurvivesARestart(t *testing.T) {
+	be := newCounted(t, page200("from disk"))
+	zone := diskZone(t)
+	h1 := start(t, cachedConfig(t, be.srv.URL, defaultRouteCache(), zone))
+	base1 := "http://" + h1.addr("http")
+	if resp, _ := do(t, "GET", base1+"/app/a?x=1", nil, ""); xc(resp) != "MISS" {
+		t.Fatalf("first: %s", xc(resp))
+	}
+	waitDiskFiles(t, h1, 1)
+	h1.srv.Shutdown(context.Background())
+
+	// A new server on the same folder, as after a restart.
+	h2 := start(t, cachedConfig(t, be.srv.URL, defaultRouteCache(), zone))
+	base2 := "http://" + h2.addr("http")
+	waitDiskFiles(t, h2, 1) // the scan finds the file
+	resp, body := do(t, "GET", base2+"/app/a?x=1", nil, "")
+	if xc(resp) != "HIT" || body != "from disk" {
+		t.Fatalf("after a restart: %s %q", xc(resp), body)
+	}
+	if be.count() != 1 {
+		t.Fatalf("the backend ran %d times, want 1", be.count())
+	}
+	infos, _ := h2.srv.Caches("pages")
+	if infos[0].Disk.Hits != 1 || !infos[0].Disk.On {
+		t.Fatalf("%+v", infos[0].Disk)
+	}
+
+	// Purging removes the file as well.
+	if n, err := h2.srv.PurgeCache("pages", cache.Match{All: true}); err != nil || n != 1 {
+		t.Fatalf("purge: %d %v", n, err)
+	}
+	if resp, _ := do(t, "GET", base2+"/app/a?x=1", nil, ""); xc(resp) != "MISS" {
+		t.Fatalf("after a purge: %s", xc(resp))
+	}
+
+	var sb strings.Builder
+	w := metrics.NewWriter(&sb)
+	h2.srv.writeCacheMetrics(w)
+	for _, want := range []string{"lotus_cache_disk_entries", "lotus_cache_disk_hits_total", "lotus_cache_disk_dropped_total"} {
+		if !strings.Contains(sb.String(), want) {
+			t.Errorf("metric %s missing", want)
+		}
+	}
+}
+
+func TestCacheDiskTierReloadRules(t *testing.T) {
+	be := newCounted(t, page200("x"))
+	zone := diskZone(t)
+	cfg := cachedConfig(t, be.srv.URL, defaultRouteCache(), zone)
+	h := start(t, cfg)
+	base := "http://" + h.addr("http")
+	do(t, "GET", base+"/app/a", nil, "")
+	waitDiskFiles(t, h, 1)
+
+	reload := func(z model.CacheZone) error {
+		next := cachedConfig(t, be.srv.URL, defaultRouteCache(), z)
+		next.Sites[0].Root = cfg.Sites[0].Root
+		next.Listeners = cfg.Listeners
+		return h.srv.Reload(next)
+	}
+	// A folder that can't be used fails the reload; the server keeps answering.
+	bad := zone
+	bad.Path = filepath.Join(t.TempDir(), "not-a-folder")
+	if err := os.WriteFile(bad.Path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reload(bad); err == nil {
+		t.Fatal("a file as the cache folder was accepted")
+	}
+	if resp, _ := do(t, "GET", base+"/app/a", nil, ""); xc(resp) != "HIT" {
+		t.Fatalf("after a failed reload: %s", xc(resp))
+	}
+	// The same folder with a smaller budget is applied in place.
+	small := zone
+	small.DiskMaxSize = 2 << 20
+	if err := reload(small); err != nil {
+		t.Fatal(err)
+	}
+	if infos, _ := h.srv.Caches("pages"); infos[0].Disk.Max != 2<<20 || infos[0].Disk.Entries != 1 {
+		t.Fatalf("%+v", infos[0].Disk)
+	}
+	// Taking the folder out of the configuration turns the tier off.
+	if err := reload(testZone()); err != nil {
+		t.Fatal(err)
+	}
+	if infos, _ := h.srv.Caches("pages"); infos[0].Disk.On {
+		t.Fatalf("still on: %+v", infos[0].Disk)
+	}
+	if resp, _ := do(t, "GET", base+"/app/a", nil, ""); xc(resp) != "HIT" {
+		t.Fatalf("memory copy lost: %s", xc(resp))
+	}
+}
+
+// A reload that fails after one zone's folder was prepared changes nothing: no
+// zone is added, no folder is switched, no writer is left running.
+func TestCacheFailedReloadChangesNoZone(t *testing.T) {
+	be := newCounted(t, page200("x"))
+	zone := diskZone(t)
+	cfg := cachedConfig(t, be.srv.URL, defaultRouteCache(), zone)
+	h := start(t, cfg)
+	base := "http://" + h.addr("http")
+	do(t, "GET", base+"/app/a", nil, "")
+	waitDiskFiles(t, h, 1)
+
+	moved := zone
+	moved.Path = filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Mkdir(moved.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extra := model.CacheZone{Name: "extra", MaxSize: 4 << 20, MaxEntrySize: 1 << 20, Path: filepath.Join(t.TempDir(), "extra"), DiskMaxSize: 8 << 20}
+	if err := os.Mkdir(extra.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	broken := model.CacheZone{Name: "zzz", MaxSize: 4 << 20, MaxEntrySize: 1 << 20, Path: filepath.Join(t.TempDir(), "file"), DiskMaxSize: 8 << 20}
+	if err := os.WriteFile(broken.Path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := cachedConfig(t, be.srv.URL, defaultRouteCache(), moved)
+	next.Sites[0].Root = cfg.Sites[0].Root
+	next.Listeners = cfg.Listeners
+	next.Caches = []model.CacheZone{moved, extra, broken} // the last one fails
+	before := runtime.NumGoroutine()
+	if err := h.srv.Reload(next); err == nil {
+		t.Fatal("the reload with a broken zone succeeded")
+	}
+	infos, _ := h.srv.Caches("")
+	if len(infos) != 1 || infos[0].Zone != "pages" || infos[0].Disk.Entries != 1 {
+		t.Fatalf("zones after a failed reload: %+v", infos)
+	}
+	if resp, _ := do(t, "GET", base+"/app/a", nil, ""); xc(resp) != "HIT" {
+		t.Fatalf("the old folder's entry is gone: %s", xc(resp))
+	}
+	// The folders that were prepared are free again.
+	for _, dir := range []string{moved.Path, extra.Path} {
+		s := cache.New(1<<20, 1<<16)
+		if err := s.SetDisk(dir, 2<<20); err != nil {
+			t.Fatalf("%s was left in use: %v", dir, err)
+		}
+		s.Close()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > before+2 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if g := runtime.NumGoroutine(); g > before+2 {
+		t.Fatalf("goroutines grew from %d to %d after a failed reload", before, g)
+	}
+}
+
+// A server that is made and released without starting gives its folders back.
+func TestCacheReleasedServerFreesItsFolders(t *testing.T) {
+	be := newCounted(t, page200("x"))
+	zone := diskZone(t)
+	srv, err := New(cachedConfig(t, be.srv.URL, defaultRouteCache(), zone), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Release()
+	s := cache.New(1<<20, 1<<16)
+	if err := s.SetDisk(zone.Path, 2<<20); err != nil {
+		t.Fatalf("the folder was left in use: %v", err)
+	}
+	s.Close()
+}
+
+// ---- revalidation and stale-while-revalidate ----
+
+// etagBackend answers 304 to a matching If-None-Match, and otherwise sends body.
+func etagBackend(t *testing.T, body *atomic.Value, seen *atomic.Value) *countedBackend {
+	t.Helper()
+	return newCounted(t, func(w http.ResponseWriter, r *http.Request) {
+		seen.Store(r.Header.Get("If-None-Match"))
+		b := body.Load().(string)
+		tag := fmt.Sprintf("%q", "e-"+b)
+		w.Header().Set("Etag", tag)
+		w.Header().Set("Cache-Control", "max-age=10")
+		if r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		io.WriteString(w, b)
+	})
+}
+
+func TestCacheRevalidatesWithTheBackend(t *testing.T) {
+	var body, seen atomic.Value
+	body.Store("v1")
+	seen.Store("")
+	be := etagBackend(t, &body, &seen)
+	rc := defaultRouteCache()
+	rc.Revalidate = model.Duration(time.Hour)
+	h, base := startCached(t, be.srv.URL, rc)
+	clock := newClock()
+	zoneStore(h, "pages").SetClock(clock.now)
+
+	if resp, b := do(t, "GET", base+"/app/r", nil, ""); xc(resp) != "MISS" || b != "v1" {
+		t.Fatalf("first: %s %q", xc(resp), b)
+	}
+	clock.advance(30 * time.Second)
+	resp, b := do(t, "GET", base+"/app/r", nil, "")
+	if xc(resp) != "REVALIDATED" || b != "v1" || resp.StatusCode != 200 {
+		t.Fatalf("expired: %d %s %q", resp.StatusCode, xc(resp), b)
+	}
+	if seen.Load() != `"e-v1"` {
+		t.Fatalf("the backend was asked with %q", seen.Load())
+	}
+	if got := resp.Header.Values("Server"); len(got) != 1 || got[0] != serverHeader {
+		t.Errorf("Server = %v", got)
+	}
+	if resp, _ := do(t, "GET", base+"/app/r", nil, ""); xc(resp) != "HIT" || be.count() != 2 {
+		t.Fatalf("after: %s backend=%d", xc(resp), be.count())
+	}
+	// A changed page replaces the copy.
+	body.Store("v2")
+	clock.advance(30 * time.Second)
+	if resp, b := do(t, "GET", base+"/app/r", nil, ""); xc(resp) != "MISS" || b != "v2" {
+		t.Fatalf("changed: %s %q", xc(resp), b)
+	}
+	// A visitor with an ETag of their own gets the backend's judgement.
+	clock.advance(30 * time.Second)
+	resp, _ = do(t, "GET", base+"/app/r", map[string]string{"If-None-Match": `"e-v2"`}, "")
+	if resp.StatusCode != http.StatusNotModified {
+		t.Fatalf("a visitor's own If-None-Match: %d", resp.StatusCode)
+	}
+	if st := zoneStore(h, "pages").Stats(); st.Revalidated != 1 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+func TestCacheServesStaleWhileItRefreshes(t *testing.T) {
+	var body, seen atomic.Value
+	body.Store("v1")
+	seen.Store("")
+	gate := make(chan struct{})
+	var hold atomic.Bool
+	be := newCounted(t, func(w http.ResponseWriter, r *http.Request) {
+		if hold.Load() {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+			}
+		}
+		b := body.Load().(string)
+		w.Header().Set("Cache-Control", "max-age=10")
+		io.WriteString(w, b)
+	})
+	rc := defaultRouteCache()
+	rc.StaleWhileRevalidate = model.Duration(time.Hour)
+	h, base := startCached(t, be.srv.URL, rc)
+	clock := newClock()
+	st := zoneStore(h, "pages")
+	st.SetClock(clock.now)
+
+	do(t, "GET", base+"/app/w", nil, "")
+	body.Store("v2")
+	clock.advance(30 * time.Second)
+	hold.Store(true)
+	start := time.Now()
+	resp, b := do(t, "GET", base+"/app/w", nil, "")
+	if xc(resp) != "STALE" || b != "v1" || time.Since(start) > 3*time.Second {
+		t.Fatalf("got %s %q after %v", xc(resp), b, time.Since(start))
+	}
+	close(gate)
+	waitFor(t, "the refresh to be stored", func() bool {
+		s := st.Stats()
+		return s.Refreshes == 1 && s.Stored == 2
+	})
+	if resp, b := do(t, "GET", base+"/app/w", nil, ""); xc(resp) != "HIT" || b != "v2" {
+		t.Fatalf("after the refresh: %s %q", xc(resp), b)
+	}
+}
+
+// A refresh that fails writes its error page nowhere: the visitor has the old
+// copy already, and the connection may be gone.
+func TestCacheFailedRefreshChangesNothing(t *testing.T) {
+	be := newCounted(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=10")
+		io.WriteString(w, "v1")
+	})
+	rc := defaultRouteCache()
+	rc.StaleWhileRevalidate = model.Duration(time.Hour)
+	h, base := startCached(t, be.srv.URL, rc)
+	clock := newClock()
+	st := zoneStore(h, "pages")
+	st.SetClock(clock.now)
+
+	do(t, "GET", base+"/app/f", nil, "")
+	clock.advance(30 * time.Second)
+	be.srv.Close()
+	for i := 0; i < 3; i++ {
+		resp, b := do(t, "GET", base+"/app/f", nil, "")
+		if xc(resp) != "STALE" || b != "v1" || resp.StatusCode != 200 {
+			t.Fatalf("request %d: %d %s %q", i, resp.StatusCode, xc(resp), b)
+		}
+		waitFor(t, "the refresh to end", func() bool { return st.Stats().Refreshes == uint64(i+1) })
+		time.Sleep(20 * time.Millisecond)
+	}
+	if s := st.Stats(); s.Entries != 1 {
+		t.Fatalf("stats %+v", s)
+	}
+}
+
+func TestCacheForPHPRevalidatesAndRefreshes(t *testing.T) {
+	var cond atomic.Value
+	cond.Store("")
+	rc := defaultRouteCache()
+	rc.Revalidate = model.Duration(time.Hour)
+	rc.StaleWhileRevalidate = model.Duration(time.Hour)
+	p := startCachedPHP(t, func(r *fcgitest.Req) {
+		cond.Store(r.Params["HTTP_IF_NONE_MATCH"])
+		if r.Params["HTTP_IF_NONE_MATCH"] == `"p1"` {
+			r.Respond("Status: 304 Not Modified\r\nEtag: \"p1\"\r\nCache-Control: max-age=10", "")
+			return
+		}
+		r.Respond("Content-Type: text/html\r\nEtag: \"p1\"\r\nCache-Control: max-age=10", "page")
+	}, rc)
+	clock := newClock()
+	st := zoneStore(p.h, "pages")
+	st.SetClock(clock.now)
+
+	if resp, b := p.get(t, "/app.php"); xc(resp) != "MISS" || b != "page" {
+		t.Fatalf("first: %s %q", xc(resp), b)
+	}
+	clock.advance(30 * time.Second)
+	if resp, b := p.get(t, "/app.php"); xc(resp) != "STALE" || b != "page" {
+		t.Fatalf("stale: %s %q", xc(resp), b)
+	}
+	waitFor(t, "the PHP refresh", func() bool { return st.Stats().Revalidated == 1 })
+	if cond.Load() != `"p1"` {
+		t.Fatalf("PHP saw If-None-Match %q", cond.Load())
+	}
+	if resp, _ := p.get(t, "/app.php"); xc(resp) != "HIT" {
+		t.Fatalf("after: %s", xc(resp))
+	}
+}
+
+func TestCacheRefreshMetrics(t *testing.T) {
+	var body, seen atomic.Value
+	body.Store("v1")
+	seen.Store("")
+	be := etagBackend(t, &body, &seen)
+	rc := defaultRouteCache()
+	rc.Revalidate = model.Duration(time.Hour)
+	rc.StaleWhileRevalidate = model.Duration(time.Hour)
+	h := start(t, withMetrics(cachedConfig(t, be.srv.URL, rc, testZone())))
+	base := "http://" + h.addr("http")
+	clock := newClock()
+	st := zoneStore(h, "pages")
+	st.SetClock(clock.now)
+	do(t, "GET", base+"/app/m", nil, "")
+	clock.advance(30 * time.Second)
+	do(t, "GET", base+"/app/m", nil, "")
+	waitFor(t, "the refresh", func() bool { return st.Stats().Revalidated == 1 })
+	fams, _ := scrape(t, h, nil)
+	for _, c := range []struct {
+		name   string
+		labels map[string]string
+	}{
+		{"lotus_cache_requests_total", map[string]string{"zone": "pages", "result": "updating"}},
+		{"lotus_cache_revalidated_total", map[string]string{"zone": "pages"}},
+		{"lotus_cache_background_refreshes_total", map[string]string{"zone": "pages", "result": "started"}},
+	} {
+		if v, ok := fams.value(t, c.name, c.labels); !ok || v != 1 {
+			t.Errorf("%s%v = %v (found %v), want 1", c.name, c.labels, v, ok)
+		}
+	}
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

@@ -24,8 +24,13 @@ site "api.example.com" {
 |---|---|
 | `client_auth` | `off` (default); `required`: a connection without a certificate that a `client_ca` authority signed is refused; `optional`: a client without a certificate gets in, anonymously, a client with a wrong one is refused. |
 | `client_ca` | PEM files (several certificates each; at most 1 MiB a file and 256 certificates in all). Only these are trusted; the system's authorities are not. Needed when `client_auth` is not `off`. A certificate that is not a CA can be listed too: that trusts exactly that certificate (pinning; it is trusted as itself, never as an authority for other certificates, and the depth rule counts it as a chain of its own). With a pinned certificate in the list the authorities' names are not sent as a hint, so a client with several certificates has to choose the right one itself. A file that can't be read, or that holds no certificate, stops the start or fails the reload. |
+| `client_crl` | Certificate revocation lists (PEM `X509 CRL` blocks or one DER list per file; at most 8 MiB a file, 64 lists). See "Revocation lists" below. |
 | `client_verify_depth` | The most intermediates between the client certificate and the authority (0 to 10). Not set: no limit of its own, but a client can send at most 12 certificates in all. |
 | `client_allow_fingerprints` | SHA-256 fingerprints of the client's certificate (`openssl x509 -in client.pem -noout -fingerprint -sha256`). A renewed certificate has a new fingerprint. |
+| `client_allow_subjects` | Exact subject names in the form `SSL_CLIENT_S_DN` shows (RFC 2253, `CN=alice,O=Acme`). Survives a renewal that keeps the name. |
+| `client_allow_sans` | Subject alternative names, each as `dns:NAME` (a leading `*.` covers exactly one label, never the apex), `email:ADDRESS`, `uri:URI` or `ip:ADDRESS`; dns and email compare without regard to case. The certificate needs at least one of them. |
+
+When more than one of `client_allow_fingerprints`, `client_allow_subjects` and `client_allow_sans` is set, a certificate must pass all of them (refusal reasons `fingerprint`, `subject`, `san`). A name is only as trustworthy as the authority that signed it: use these lists with an authority that checks the names it signs, never with a public one.
 
 The directives belong to the site and are not for tenants to set (`TenantForbidden`). `lotus config validate` refuses
 a site that sets `client_auth` without `client_ca`, one with `client_ca`/depth/fingerprints but no `client_auth`, a
@@ -75,8 +80,16 @@ On a protected site, PHP gets (as FastCGI parameters, set by the server from the
 Control characters in a name are replaced by `?`. A script on an `optional` site must test `SSL_CLIENT_VERIFY` itself. A request header cannot forge these: they are
 not read from the request, `.htaccess` `SetEnv` can not set a name starting with `SSL_CLIENT_`, and on a protected
 site the request headers `X-SSL-Client-*` and `SSL-Client-*` (any case, `-` or `_`) are removed before the request
-goes anywhere. Proxy sites do not get the identity (see the limits); only a site with `client_auth` strips those
-headers, so on other sites they pass as ordinary headers.
+goes anywhere. A proxy site sends the identity to its backend as request headers (below); only a site with `client_auth` strips
+those headers, so on other sites they pass as ordinary headers.
+
+### Proxy backends
+
+A proxy route of a site with `client_auth` adds, after removing any copy the client sent: `X-SSL-Client-Verify`
+(`SUCCESS`, or `NONE` for an anonymous client of an `optional` site), and for a verified client `X-SSL-Client-S-DN`,
+`X-SSL-Client-I-DN`, `X-SSL-Client-Serial` and `X-SSL-Client-Fingerprint` (same values as the PHP variables). The
+backend can trust them only if it is reachable through LOTUS alone: anyone who can reach it directly can send them
+themselves. `proxy_set_header` runs after and can override them (the administrator's choice).
 
 ## Cache
 
@@ -86,28 +99,49 @@ no client in it.
 ## Audit log and metrics
 
 - `tls.client_auth_denied`: a handshake refused. `reason`: `no_certificate`, `untrusted` (wrong authority, expired,
-  wrong key usage, too many certificates), `depth`, `fingerprint`. Go reports no finer cause for a certificate that
+  wrong key usage, too many certificates), `depth`, `fingerprint`, `subject`, `san`, `revoked`, `crl_missing`, `crl_expired`. Go reports no finer cause for a certificate that
   fails earlier; those count as `untrusted`.
 - `http.client_auth_misdirected`: a request answered 421. `reason`: `site_mismatch` (the handshake was for another
-  site), `no_certificate`, `untrusted`, `depth`, `fingerprint` (the policy changed or the certificate expired
+  site), `no_certificate`, `untrusted`, `depth`, `fingerprint`, `subject`, `san`, `revoked`, `crl_missing`, `crl_expired` (the policy changed or the certificate expired
   since the handshake), `no_tls`.
 
 Both are request-lane records (rate limited, see [audit.md](audit.md)) with the site, the listener and the client
 address. The certificate's name is never written. Metric: `lotus_client_auth_total{site,outcome}` with `verified`,
 `anonymous` and `refused` (handshakes the policy refused and 421 answers) ([metrics.md](metrics.md)).
 
+## Revocation lists (`client_crl`)
+
+With `client_crl`, after the chain is verified every certificate of it that has an issuer in the chain is looked
+up on its issuer's list. A list counts only if its issuer name matches and its signature verifies with that issuer's
+key (a forged list is ignored) and it is current (`thisUpdate` has passed, `nextUpdate` has not). Rules:
+
+- the **leaf's issuer must have a current list**: no list, or only expired ones, refuses the client (`crl_missing`,
+  `crl_expired`). Failing open would let a revoked certificate in the day a list expires;
+- an **intermediate** is checked when its issuer has a list; if that issuer's lists are all expired the client is
+  refused (`crl_expired`), if it has none the intermediate is not checked;
+- a serial number on a current list refuses the client (`revoked`), at the handshake and again on every request;
+- a verification result is reused for at most 10 seconds and never past the earliest `nextUpdate` of the lists it
+  used, so an expired list stops working at once.
+
+The reasons appear in the audit log and the `refused` metric like the others. To rotate: write the new list over
+the file (atomically), then `lotus reload`. A failed reload (a list that can not be read) keeps the old policy.
+
 ## Limits (version 1)
 
 - **HTTP/3 is not supported for these sites:** a site with `client_auth` can not be attached to a listener with
   `http3 true` (the configuration is refused), and a request that arrives over HTTP/3 anyway (a QUIC connection
   that outlived a reload) is answered 421.
-- **No revocation:** there is no CRL or OCSP check. To stop trusting a client, replace its authority in `client_ca`,
+- **Revocation is by list only (`client_crl`, since 2026-12-21), no OCSP.** Lists are read at start and on reload,
+  not fetched: replace the file and run `lotus reload` when the authority publishes a new one, and before the old
+  one's `nextUpdate`. Delta lists and indirect lists (signed by someone other than the issuer) are not supported.
+  A certificate listed in `client_ca` that is not an authority (pinned) is not checked against a list; remove it
+  from `client_ca` instead. Without `client_crl`, to stop trusting a client replace its authority in `client_ca`,
   or list fingerprints with `client_allow_fingerprints` and remove the entry; both take effect on a reload and for
   open connections at their next request (within 10 seconds for a change that is not a new configuration). The
   fingerprint list can't be empty: to revoke the only entry, replace it with a fingerprint that matches nothing
   (64 zeros) instead of removing the directive, which would let every certificate of the authority in.
-- **No allow-list by subject or SAN**, only by fingerprint.
-- **No identity for proxy sites:** `forward_identity` (sending the verified identity to a backend) is not built.
+- **Names are not a trust anchor.** `client_allow_subjects` and `client_allow_sans` are exact matches (no patterns on subjects, wildcards in `dns:` only for one label); they say nothing about who signed the certificate. Name constraints in the authority's own certificate are applied by Go's verifier, as before. Subject matching is on the RFC 2253 text, so an attribute written in another order or another string type does not match.
+- **Proxy identity is always on** for a site with `client_auth` (no switch, no certificate body or SAN list is forwarded; ask if a backend needs the whole certificate).
   A proxy site can still require a certificate; the backend sees an ordinary request.
 - **`GODEBUG=http2server=0`** (HTTP/2 turned off in Go) is not supported together with `client_auth`: protected sites offer `h2` in the handshake regardless.
 - **A reload that happens during a handshake** can make a site that was public protected between two steps of the
@@ -119,7 +153,7 @@ address. The certificate's name is never written. Metric: `lotus_client_auth_tot
 - **The admin listener and the metrics listener** do not support client certificates.
 - **The panel (Sites page) does not edit these directives.** A site that has them is hand-written configuration and
   shows as read-only there.
-- The `lotus compat nginx convert` translator still lists `ssl_verify_client` as unsupported.
+- `lotus compat nginx convert` translates `ssl_verify_client on|optional`, `ssl_client_certificate`, `ssl_verify_depth` (Nginx counts the authority, LOTUS the intermediates: depth - 1, default 0) and `ssl_crl`. With no authority file it writes a placeholder path so the site fails to start rather than run unprotected; `optional_no_ca` and `ssl_trusted_certificate` are reported, not translated. `$ssl_client_*` variables in `proxy_set_header` are not mapped to the `X-SSL-Client-*` headers.
 - An expired intermediate or authority file is read at start and on reload only; replace the file, then reload.
 - `required` with only an optional-hinting client: a client that does not send a certificate when asked (some
   tools do not) is refused; that is the purpose of `required`.

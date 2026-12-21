@@ -466,7 +466,7 @@ func (c *conv) writeSite(s *srv, name string) *site {
 		switch d.Name {
 		case "listen", "server_name", "root", "index", "error_page", "client_max_body_size", "limit_req", "gzip", "gzip_types",
 			"gzip_min_length", "gzip_comp_level", "gzip_static", "add_header", "access_log", "error_log", "ssl_certificate",
-			"ssl_certificate_key":
+			"ssl_certificate_key", "ssl_verify_client", "ssl_client_certificate", "ssl_crl", "ssl_verify_depth":
 			// handled above
 		case "location":
 			if serverReturned {
@@ -573,6 +573,79 @@ func (c *conv) tlsOfSite(o *out, s *srv) {
 		if len(sc.find("ssl_certificate")) > 1 {
 			c.flag(o, sc.find("ssl_certificate")[1], Approximated, "a site has one certificate; the first one is used")
 		}
+	}
+	c.clientAuth(o, sc)
+}
+
+// clientAuth translates ssl_verify_client and its companions into client_auth, client_ca, client_verify_depth and
+// client_crl. A site that asks for client certificates must never come out unprotected, so a missing or
+// untranslatable part gives a placeholder that stops the site from starting, not a site without the check.
+func (c *conv) clientAuth(o *out, sc *scope) {
+	v := sc.one("ssl_verify_client")
+	if v == nil || len(v.Args) != 1 {
+		return
+	}
+	mode := ""
+	switch strings.ToLower(v.Args[0]) {
+	case "off":
+		c.ok(v)
+		return
+	case "on":
+		mode = "required"
+	case "optional":
+		mode = "optional"
+	default:
+		c.flag(o, v, Unsupported, "ssl_verify_client "+v.Args[0]+" accepts certificates without checking the authority: LOTUS has no such mode, so the site was left without client_auth; decide whether it needs client certificates at all")
+		return
+	}
+	o.line("client_auth %s", mode)
+	c.ok(v)
+	ca := sc.one("ssl_client_certificate")
+	switch {
+	case ca == nil || len(ca.Args) != 1 || strings.Contains(ca.Args[0], "$"):
+		why := "ssl_verify_client is on but no ssl_client_certificate names the authority"
+		if ca != nil {
+			why = "an ssl_client_certificate that is a variable can't be translated"
+			c.flag(o, ca, Unsupported, why+": set the authority file in client_ca")
+		} else {
+			c.flag(o, v, Unsupported, why+": set the authority file in client_ca")
+		}
+		o.line(`client_ca [ "/etc/lotus/certs/CHANGE-ME-clients-ca.pem" ]`)
+	default:
+		o.line("client_ca [ %s ]", quote(ca.Args[0]))
+		c.ok(ca)
+	}
+	// Nginx counts the authority's own certificate in the depth (default 1: signed by the authority itself);
+	// LOTUS counts the intermediates between them.
+	depth := 0
+	if d := sc.one("ssl_verify_depth"); d != nil && len(d.Args) == 1 {
+		n, err := strconv.Atoi(d.Args[0])
+		switch {
+		case err != nil || n < 0:
+			c.flag(o, d, Unsupported, fmt.Sprintf("%q is not a depth: the Nginx default (one level) was used", d.Args[0]))
+		default:
+			depth = max(n-1, 0)
+			if depth > 10 {
+				depth = 10
+				c.flag(o, d, Approximated, "LOTUS allows at most 10 intermediates")
+			} else if n == 0 {
+				c.flag(o, d, Approximated, "depth 0 in Nginx accepts only a self-signed certificate; LOTUS's smallest setting is 0 intermediates")
+			} else {
+				c.note(d, Translated, "Nginx counts the authority in the depth; LOTUS counts only the intermediates between it and the client")
+			}
+		}
+	} else {
+		c.note(v, Translated, "Nginx's default depth is 1 (signed by the authority itself): client_verify_depth 0")
+	}
+	o.line("client_verify_depth %d", depth)
+	if crl := sc.one("ssl_crl"); crl != nil && len(crl.Args) == 1 && !strings.Contains(crl.Args[0], "$") {
+		o.line("client_crl [ %s ]", quote(crl.Args[0]))
+		c.note(crl, Approximated, "LOTUS refuses clients whose issuer has no current list (like Nginx) and does not support delta lists; reload after replacing the file")
+	} else if crl != nil {
+		c.flag(o, crl, Unsupported, "an ssl_crl that is a variable can't be translated")
+	}
+	if t := sc.one("ssl_trusted_certificate"); t != nil {
+		c.flag(o, t, Approximated, "Nginx also trusts these authorities for client certificates; LOTUS trusts only client_ca: add them there if clients use them")
 	}
 }
 

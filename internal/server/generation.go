@@ -32,7 +32,9 @@ type generation struct {
 	php      map[string]phpBackend // the PHP backends, by name
 	upstream map[string]*proxy.Upstream
 	caches   map[string]*cache.Store // the response cache zones, by name (owned by the Server)
-	sites    map[string]*siteRuntime // by site name
+	// cachePlans are the changes to the cache zones that publishing this generation applies (see cachePlan).
+	cachePlans []*cachePlan
+	sites      map[string]*siteRuntime // by site name
 
 	mu      sync.Mutex
 	refs    int  // requests using this generation

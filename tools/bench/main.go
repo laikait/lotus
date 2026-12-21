@@ -9,12 +9,20 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
+	"net/http/fcgi"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +41,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	warmup := fs.Duration("warmup", time.Second, "warm-up time of each scenario, not measured")
 	conns := fs.Int("connections", 64, "simultaneous connections")
 	only := fs.String("only", "", "comma-separated scenario names to run (default all)")
+	idle := fs.Int("idle", 8000, "idle connections for the memory-per-connection measurement (Linux only; 0 turns it off; below a few thousand the figure is noise)")
 	jsonOut := fs.String("json", "", "write the results to this file as JSON")
 	baseline := fs.String("baseline", "", "compare with the results in this JSON file and fail on a regression")
 	maxDrop := fs.Float64("max-rps-drop", 25, "regression limit: percent less requests per second than the baseline")
@@ -69,9 +78,41 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(want) > 0 && !want[sc.Name] {
 			continue
 		}
-		res := measure(env.baseURL, sc, *conns, *warmup, *duration)
+		base := env.baseURL
+		if sc.Secure {
+			base = env.tlsURL
+		}
+		res := measure(base, sc, *conns, *warmup, *duration)
 		rep.Results = append(rep.Results, res)
 		fmt.Fprintf(stdout, "%-14s %10.0f %10.2f %10.2f %10.2f %10.1f %8d\n", res.Name, res.RPS, res.P50ms, res.P90ms, res.P99ms, res.MBps, res.Errors)
+	}
+	code := 0
+	if *idle > 0 && (len(want) == 0 || want["idle"]) && runtime.GOOS == "linux" {
+		{
+			fmt.Fprintf(stdout, "\n%-14s %12s %12s %12s %14s\n", "idle memory", "connections", "before KiB", "after KiB", "KiB per conn")
+			for _, t := range []struct {
+				name   string
+				secure bool
+			}{{"idle-http", false}, {"idle-tls", true}} {
+				// A fresh server for each, so memory the first one freed
+				// but the runtime still holds is not counted in the second.
+				fresh, err := startEnv(exe)
+				if err != nil {
+					fmt.Fprintln(stderr, "bench:", err)
+					code = 2
+					continue
+				}
+				m, err := idleMemory(fresh, t.name, t.secure, *idle)
+				fresh.stop()
+				if err != nil {
+					fmt.Fprintf(stderr, "bench: %s: %v\n", t.name, err)
+					code = 2
+					continue
+				}
+				rep.Memory = append(rep.Memory, m)
+				fmt.Fprintf(stdout, "%-14s %12d %12d %12d %14.1f\n", m.Name, m.Connections, m.BaseKiB, m.HeldKiB, m.PerConnKiB)
+			}
+		}
 	}
 	if *jsonOut != "" {
 		data, _ := json.MarshalIndent(rep, "", "  ")
@@ -80,7 +121,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	code := 0
 	for _, r := range rep.Results {
 		if r.Errors > 0 {
 			fmt.Fprintf(stderr, "bench: %s had %d errors; its numbers are not trustworthy\n", r.Name, r.Errors)
@@ -115,8 +155,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 type env struct {
 	baseURL string
+	tlsURL  string
 	cmd     *exec.Cmd
 	backend *http.Server
+	fcgi    net.Listener
 	dir     string
 }
 
@@ -124,6 +166,9 @@ func (e *env) stop() {
 	if e.cmd != nil && e.cmd.Process != nil {
 		_ = e.cmd.Process.Kill()
 		_, _ = e.cmd.Process.Wait()
+	}
+	if e.fcgi != nil {
+		_ = e.fcgi.Close()
 	}
 	if e.backend != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -160,6 +205,7 @@ func startEnv(exe string) (*env, error) {
 	files := map[string][]byte{
 		"small.txt":  []byte(strings.Repeat("x", 1024)),
 		"medium.bin": pseudoRandom(100 << 10),
+		"hello.php":  []byte("<?php // never run: the FastCGI stub answers\n"),
 		"text.txt":   []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 2300)), // about 100 KB
 	}
 	for n, b := range files {
@@ -185,8 +231,33 @@ func startEnv(exe string) (*env, error) {
 	}
 	go func() { _ = e.backend.Serve(bl) }()
 
+	// A FastCGI responder in this process stands in for PHP: it measures
+	// LOTUS's side of FastCGI (script lookup, parameters, connections), not PHP.
+	fl, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		e.stop()
+		return nil, err
+	}
+	e.fcgi = fl
+	go func() {
+		_ = fcgi.Serve(fl, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write(payload)
+		}))
+	}()
+
 	port, err := freePort()
 	if err != nil {
+		e.stop()
+		return nil, err
+	}
+	tport, err := freePort()
+	if err != nil {
+		e.stop()
+		return nil, err
+	}
+	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	if err := writeCert(certPath, keyPath, secureHost); err != nil {
 		e.stop()
 		return nil, err
 	}
@@ -196,8 +267,16 @@ server {
     listen "http" {
         address "127.0.0.1:%d"
     }
+    listen "https" {
+        address "127.0.0.1:%d"
+        protocol https
+        http3 true
+    }
     control {
         socket %q
+    }
+    php_backend "bench-php" {
+        fastcgi_pass %q
     }
     upstream "stub" {
         backend "http://127.0.0.1:%d"
@@ -213,8 +292,12 @@ server {
     site "bench.test" {
         root %q
         tls off
+        listeners [ "http" ]
         route = "/ping" {
             return 200 "ok"
+        }
+        route ~ '\.php(/|$)' {
+            php "bench-php"
         }
         route "/proxy/" {
             proxy "stub"
@@ -226,8 +309,19 @@ server {
             }
         }
     }
+    site %q {
+        root %q
+        tls manual
+        certificate %q
+        certificate_key %q
+        listeners [ "https" ]
+        route = "/ping" {
+            return 200 "ok"
+        }
+    }
 }
-`, port, filepath.ToSlash(filepath.Join(dir, "control.sock")), bp, filepath.ToSlash(www))
+`, port, tport, filepath.ToSlash(filepath.Join(dir, "control.sock")), fl.Addr().String(), bp, filepath.ToSlash(www),
+		secureHost, filepath.ToSlash(www), filepath.ToSlash(certPath), filepath.ToSlash(keyPath))
 	cfgPath := filepath.Join(dir, "bench.conf")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		e.stop()
@@ -240,6 +334,7 @@ server {
 		return nil, fmt.Errorf("cannot start %s: %w", exe, err)
 	}
 	e.baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	e.tlsURL = fmt.Sprintf("https://127.0.0.1:%d", tport)
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		req, _ := http.NewRequest(http.MethodGet, e.baseURL+"/ping", nil)
@@ -256,6 +351,31 @@ server {
 	}
 	e.stop()
 	return nil, fmt.Errorf("%s did not answer within 10 seconds", exe)
+}
+
+// writeCert writes a self-signed certificate and its key for name.
+func writeCert(certPath, keyPath, name string) error {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	kb, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
 }
 
 // pseudoRandom returns n bytes that don't compress, the same every run.

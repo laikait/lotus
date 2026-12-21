@@ -15,51 +15,73 @@ const statusHeader = "X-Cache"
 // (the proxy or the PHP script) with a writer that sees the response, passes it
 // to w and keeps a copy when the rules allow.
 //
-// fetch must write to the writer it is given. It may write nothing at all (a
-// failure that goes to an error page instead); then nothing is kept.
-func (s *Store) Serve(w http.ResponseWriter, r *http.Request, k Key, o Options, fetch func(http.ResponseWriter)) {
+// fetch must write to the writer it is given, and must use the request it is
+// given (not the one passed to Serve): it may be a copy with conditional
+// headers, or a copy for a refresh that outlives the client's request. It may
+// write nothing at all (a failure that goes to an error page instead); then
+// nothing is kept. Output that is not part of the response (an error page for a
+// refresh that failed) must go to the given writer too when Background(r) is
+// true.
+func (s *Store) Serve(w http.ResponseWriter, r *http.Request, k Key, o Options, fetch Fetch) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 	case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
 		// What a client changes makes the stored reads of that URL stale
 		// (RFC 9111 section 4.4), if the change went through.
 		sw := &statusWriter{ResponseWriter: w}
-		fetch(sw)
+		fetch(sw, r)
 		if code := sw.code(); code >= 200 && code < 400 {
 			s.Invalidate(k)
 		}
 		return
 	default:
-		fetch(w)
+		fetch(w, r)
 		return
 	}
 
 	if skip(r, o) {
 		s.bypass.Add(1)
-		s.run(w, r, k, o, "BYPASS", nil, nil, false, fetch)
+		s.run(w, r, k, o, "BYPASS", s.epoch.Load(), nil, nil, nil, nil, false, fetch)
 		return
 	}
-	e, st := s.lookup(k, r.Header, s.now())
+	began := s.epoch.Load() // before the lookup: a purge after it must stop what is stored from it
+	now := s.now()
+	e, st := s.find(k, r.Header, now)
 	if st == Fresh {
 		s.hit.Add(1)
-		serveEntry(w, r, e, s.now(), "HIT")
+		s.send(w, r, e, "HIT")
 		return
 	}
-	var stale *Entry
+	var old, stale, cond *Entry
 	if st == Stale {
-		stale = e
+		old = e
+		u := staleUses(e, r, o, now)
+		plainGet := r.Method == http.MethodGet && r.Header.Get("Range") == ""
+		if u.updating && plainGet {
+			// Answer at once with the old copy and refresh it in the background.
+			s.updating.Add(1)
+			s.send(w, r, e, "STALE")
+			s.refresh(r, k, o, e, began, fetch)
+			return
+		}
+		if u.onError {
+			stale = e
+		}
+		if u.validate && plainGet {
+			cond = e
+		}
 	}
 
 	// Only whole responses to plain GETs are worth storing: a HEAD has no body
 	// and a Range request gets a part.
 	if r.Method != http.MethodGet || r.Header.Get("Range") != "" {
 		s.miss.Add(1)
-		s.run(w, r, k, o, "MISS", stale, nil, false, fetch)
+		s.run(w, r, k, o, "MISS", began, old, stale, nil, nil, false, fetch)
 		return
 	}
 	if o.LockTimeout <= 0 {
 		s.miss.Add(1)
-		s.run(w, r, k, o, "MISS", stale, nil, true, fetch)
+		s.run(w, r, k, o, "MISS", began, old, stale, cond, nil, true, fetch)
 		return
 	}
 
@@ -77,40 +99,60 @@ func (s *Store) Serve(w http.ResponseWriter, r *http.Request, k Key, o Options, 
 			w.WriteHeader(499) // the client is gone
 			return
 		}
-		e, st = s.lookup(k, r.Header, s.now())
+		now = s.now()
+		e, st = s.find(k, r.Header, now)
+		var stale *Entry
+		if st == Stale && staleUses(e, r, o, now).onError {
+			stale = e
+		}
 		switch {
 		case st == Fresh:
 			s.hit.Add(1)
-			serveEntry(w, r, e, s.now(), "HIT")
+			s.send(w, r, e, "HIT")
 			return
-		case st == Stale && fl.failed.Load():
+		case stale != nil && fl.failed.Load():
 			s.stale.Add(1)
-			serveEntry(w, r, e, s.now(), "STALE")
+			s.send(w, r, e, "STALE")
 			return
 		}
 		s.miss.Add(1)
-		var stale *Entry
-		if st == Stale {
-			stale = e
-		}
-		s.run(w, r, k, o, "MISS", stale, nil, false, fetch) // not stored: the leader had its chance
+		s.run(w, r, k, o, "MISS", s.epoch.Load(), nil, stale, nil, nil, false, fetch) // not stored: the leader had its chance
 		return
 	}
 	defer fl.finish()
 	s.miss.Add(1)
-	s.run(w, r, k, o, "MISS", stale, fl, true, fetch)
+	s.run(w, r, k, o, "MISS", began, old, stale, cond, fl, true, fetch)
 }
 
-// run calls fetch with a capturing writer and keeps what it produced.
-func (s *Store) run(w http.ResponseWriter, r *http.Request, k Key, o Options, label string,
-	stale *Entry, fl *flight, store bool, fetch func(http.ResponseWriter)) {
+// Fetch gets the response from the backend: it writes it to w, using r.
+type Fetch func(w http.ResponseWriter, r *http.Request)
 
-	c := &capture{
-		w: w, r: r, s: s, k: k, o: o, label: label, hdr: http.Header{},
-		stale: stale, fl: fl, storing: store && r.Method == http.MethodGet, declared: -1,
+// run calls fetch with a capturing writer and keeps what it produced. epoch is
+// the store's purge count from before the lookup that led here. cond, when set,
+// is a stale entry the backend is asked about with a conditional request; a 304
+// gives it a new lifetime.
+func (s *Store) run(w http.ResponseWriter, r *http.Request, k Key, o Options, label string, epoch uint64,
+	old, stale, cond *Entry, fl *flight, store bool, fetch Fetch) {
+
+	mk := func(cond *Entry) *capture {
+		return &capture{
+			w: w, r: r, s: s, k: k, o: o, label: label, hdr: http.Header{}, epoch: epoch,
+			stale: stale, cond: cond, expect: old, fl: fl, storing: store && r.Method == http.MethodGet, declared: -1,
+		}
 	}
-	defer c.release()
-	fetch(c)
+	c := mk(cond)
+	defer func() { c.release() }()
+	if cond != nil {
+		fetch(c, conditionalRequest(r, r.Context(), cond))
+		if c.retry {
+			// The backend's 304 can't be used: ask again without conditions.
+			c.release()
+			c = mk(nil)
+			fetch(c, r)
+		}
+	} else {
+		fetch(c, r)
+	}
 	c.finish()
 }
 
@@ -177,6 +219,10 @@ type capture struct {
 	status  int
 	discard bool   // the backend's response is dropped (a stale entry was served instead)
 	stale   *Entry // an entry past its lifetime that may be served if the backend fails
+	cond    *Entry // the entry the request asks the backend about; a 304 renews it
+	retry   bool   // the backend's 304 was not usable: the request must be made again
+	bg      bool   // a background refresh: the client has its answer already
+	expect  *Entry // a refresh replaces this entry only (a newer one is kept)
 	fl      *flight
 
 	storing  bool
@@ -190,6 +236,7 @@ type capture struct {
 	reserved int64
 	failed   bool // writing to the client failed: the copy is incomplete
 	madeAt   time.Time
+	epoch    uint64 // the store's purge count when the fetch began
 }
 
 func (c *capture) Header() http.Header { return c.hdr }
@@ -205,6 +252,10 @@ func (c *capture) WriteHeader(code int) {
 		c.informational(code)
 		return
 	}
+	if code == http.StatusNotModified && c.cond != nil {
+		c.notModified()
+		return
+	}
 	c.wrote, c.status = true, code
 	if c.stale != nil && isServerError(code) && c.useStale() {
 		return
@@ -212,7 +263,7 @@ func (c *capture) WriteHeader(code int) {
 	if c.storing {
 		c.decide()
 	}
-	if !c.storing && c.fl != nil {
+	if !c.storing && c.fl != nil && !c.bg {
 		c.fl.finish() // it won't be in the cache: nobody should wait for it
 	}
 	commitHeaders(c.w.Header(), c.hdr)
@@ -289,7 +340,7 @@ func (c *capture) useStale() bool {
 		c.fl.finish()
 	}
 	c.s.stale.Add(1)
-	serveEntry(c.w, c.r, c.stale, c.s.now(), "STALE")
+	c.s.send(c.w, c.r, c.stale, "STALE")
 	return true
 }
 
@@ -338,7 +389,7 @@ func (c *capture) abandon() {
 	c.buf = nil
 	c.s.capturing.Add(-c.reserved)
 	c.reserved = 0
-	if c.fl != nil {
+	if c.fl != nil && !c.bg {
 		c.fl.finish()
 	}
 }
@@ -370,25 +421,22 @@ func (c *capture) finish() {
 		status: c.status,
 		header: h,
 		body:   bytes.Clone(c.buf), // exactly the size that is counted, without the slack of append
-		stored: c.madeAt,
-		fresh:  c.madeAt.Add(c.ttl),
-		vary:   c.vary,
-		host:   c.k.Host, path: c.k.Path, variant: c.k.variant(), pk: c.k.pathKey(),
+		stored: c.madeAt, made: c.madeAt,
+		fresh: c.madeAt.Add(c.ttl),
+		vary:  c.vary,
+		host:  c.k.Host, path: c.k.Path, variant: c.k.variant(), pk: c.k.pathKey(),
 		noStale: c.noStale,
 	}
 	if age := seconds(strings.TrimSpace(c.hdr.Get("Age"))); age > 0 {
 		e.stored = c.madeAt.Add(-age)
 	}
-	e.until = e.fresh
-	if !c.noStale && c.o.StaleIfError > 0 {
-		e.until = e.fresh.Add(c.o.StaleIfError)
-	}
+	e.until = keepUntil(e.fresh, c.noStale, hasValidator(h), c.o)
 	if lm, err := http.ParseTime(h.Get("Last-Modified")); err == nil {
 		e.lastMod = lm
 	}
 	e.varyVal = varyValue(e.vary, c.r.Header)
 	c.buf = nil
-	c.s.add(e)
+	c.s.add(e, c.epoch, c.expect) // refused when a purge or a write to the URL began while the backend was answering
 }
 
 // relayTrailers passes on trailers the handler set after the body.

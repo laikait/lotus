@@ -16,7 +16,7 @@ GOVULNCHECK_VERSION := v1.10.0
 
 PLATFORMS := linux/amd64 linux/arm64 freebsd/amd64 windows/amd64 darwin/arm64
 
-.PHONY: all build test race vet fmt fmt-check lint vuln cross dist docs bench check clean security reload-stress
+.PHONY: all build test race vet fmt fmt-check lint vuln cross dist docs bench check clean security reload-stress soak
 
 all: check build
 
@@ -69,6 +69,14 @@ security:
 reload-stress: export LOTUS_RELOAD_STRESS = 1
 reload-stress:
 	go test -count=1 -timeout=5m -run "^TestReload1000UnderLoad$$" ./internal/server
+
+# The 72-hour soak test (checklist row 20, spec §15.5): `make soak` runs 72 hours; `make soak SOAK_DURATION=3h SOAK_INTERVAL=30s` a shorter one (docs/soak-test.md).
+SOAK_DURATION ?= 72h
+SOAK_INTERVAL ?= 1m
+# The runner is built and started directly (not with `go run`) so that a signal reaches it and its exit code (0 pass, 2 fail, 3 inconclusive) is not lost; make itself reports any failure as 2.
+soak: build
+	go build -o bin/soak ./tools/soak
+	bin/soak -lotus bin/lotus -duration $(SOAK_DURATION) -interval $(SOAK_INTERVAL) -json soak-result.json
 
 check: fmt-check vet test
 

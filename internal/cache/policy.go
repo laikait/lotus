@@ -168,7 +168,8 @@ func freshness(status int, h http.Header, now time.Time, o Options) (ttl time.Du
 			ttl -= age
 		}
 	}
-	return ttl, cc.revalidate, ttl > 0
+	// s-maxage implies proxy-revalidate (RFC 9111 section 5.2.2.10).
+	return ttl, cc.revalidate || cc.hasSMaxAge, ttl > 0
 }
 
 // varyOf returns the header names (lower case, sorted) a response varies on. ok
@@ -275,6 +276,14 @@ type Options struct {
 	// StaleIfError is how long past its lifetime an entry may still be served
 	// when the backend fails (a 500, 502, 503 or 504, or no answer at all).
 	StaleIfError time.Duration
+	// StaleWhileRevalidate is how long past its lifetime an entry is served at
+	// once while a refresh runs in the background. 0 turns it off.
+	StaleWhileRevalidate time.Duration
+	// Revalidate is how long past its lifetime an entry that has an ETag or a
+	// Last-Modified is kept so that the backend can be asked "has it changed?"
+	// (a conditional request) instead of sending the whole response again. 0
+	// turns it off.
+	Revalidate time.Duration
 	// LockTimeout is how long a request waits for another one that is fetching
 	// the same thing. 0 turns the wait off: every miss goes to the backend.
 	LockTimeout time.Duration
@@ -312,4 +321,54 @@ func cookieMatches(pattern, name string) bool {
 		return strings.HasPrefix(name, p)
 	}
 	return pattern == name
+}
+
+// hasValidator reports whether a stored response can be revalidated.
+func hasValidator(h http.Header) bool {
+	return h.Get("Etag") != "" || h.Get("Last-Modified") != ""
+}
+
+// keepUntil is the end of the time a response is kept past its lifetime: the
+// longest of the windows that apply to it.
+func keepUntil(fresh time.Time, noStale, validator bool, o Options) time.Time {
+	var w time.Duration
+	if !noStale {
+		w = max(o.StaleIfError, o.StaleWhileRevalidate)
+	}
+	if validator && o.Revalidate > w {
+		w = o.Revalidate
+	}
+	return fresh.Add(w)
+}
+
+// uses are the things a stale entry may be used for right now.
+type uses struct {
+	onError  bool // instead of an error from the backend
+	updating bool // at once, while a refresh runs
+	validate bool // as the base of a conditional request
+}
+
+// staleUses works out the uses of an entry past its lifetime from the current
+// options (they may have changed since the entry was stored).
+func staleUses(e *Entry, r *http.Request, o Options, now time.Time) uses {
+	past := now.Sub(e.fresh)
+	var u uses
+	if !e.noStale {
+		u.onError = past < o.StaleIfError
+		u.updating = past < o.StaleWhileRevalidate
+	}
+	u.validate = past < o.Revalidate && hasValidator(e.header) && !clientConditional(r.Header)
+	return u
+}
+
+// conditionalNames are the request headers that make a request conditional.
+var conditionalNames = []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range"}
+
+func clientConditional(h http.Header) bool {
+	for _, n := range conditionalNames {
+		if h.Get(n) != "" {
+			return true
+		}
+	}
+	return false
 }
