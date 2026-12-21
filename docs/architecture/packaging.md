@@ -33,15 +33,15 @@ Install steps for Linux, FreeBSD and macOS by hand: [../linux-install.md](../lin
 
 The post-install script makes the `lotus` system account, and on a **first install** the first listener (80, or 8080 when busy) and, when somebody is at a terminal, asks for the first admin account and turns the web admin on at `0.0.0.0:7080` over HTTPS with a self-signed certificate (`lotus setup --tty`; with no terminal nothing is asked and the admin stays off until `lotus setup` is run; no site is made), gives `/etc/lotus` to `lotus`, enables and starts the service. An **upgrade** keeps every file and restarts the service (the unit is `Type=notify`; a restart-free switch to the new program is `lotus upgrade` after the files are in place, see [binary-upgrade.md](binary-upgrade.md)). Removing the package stops and disables the service; the configuration, certificates, logs, web directories and the account stay, also on a purge. The packages are not signed and declare no dependencies (PHP is the owner's choice, see `php.md`).
 
-## Release archives
+## Release installers
 
-`make dist` (or `scripts/release.sh VERSION`) builds, with `CGO_ENABLED=0 -trimpath`, one archive per platform (`linux/amd64`, `linux/arm64`, `freebsd/amd64`, `windows/amd64`, `darwin/arm64`) holding the program, `LICENSE`, `README.md`, `SECURITY.md` and the examples, plus `SHA256SUMS`. Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which tests, builds and creates a **draft** GitHub release with those files; a person reads it and publishes it.
+There are no compressed archives: each platform has an installer. `make dist` (or `scripts/release.sh VERSION`) builds the Linux `.deb` and `.rpm` packages and `SHA256SUMS`. The other installers are built on their own systems: `scripts/build-installer.ps1` (Windows, Inno Setup), `scripts/build-macos-pkg.sh` (macOS, `pkgbuild`, not signed), `scripts/build-freebsd-pkg.sh` (FreeBSD, `pkg`). Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which tests, builds all four on their own runners and creates a **draft** GitHub release with the files and `SHA256SUMS`; a person reads it and publishes it. The macOS and FreeBSD jobs and the Windows installer job have never run in CI.
 
 Verify a download:
 
 ```text
 sha256sum -c SHA256SUMS --ignore-missing          (Linux)
-Get-FileHash lotus-X.Y.Z-windows-amd64.zip        (Windows; compare with SHA256SUMS)
+Get-FileHash lotus-X.Y.Z-windows-amd64-setup.exe  (Windows; compare with SHA256SUMS)
 ```
 
 ## "Unknown publisher" on Windows

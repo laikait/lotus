@@ -27,6 +27,9 @@ for arch in ${ARCHES:-amd64 arm64}; do
   rm -rf "$stage" && mkdir -p "$stage"
   echo "building the linux/$arch program"
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$stage/lotus" ./cmd/lotus
+  cp -r configs/examples "$stage/examples"
+  find "$stage/examples" -type d -exec chmod 0755 {} +
+  find "$stage/examples" -type f -exec chmod 0644 {} +
   for fmt in deb rpm; do
     echo "packaging $fmt $arch"
     SOURCE_DATE_EPOCH="$EPOCH" VERSION="$VERSION" ARCH="$arch" \

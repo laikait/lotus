@@ -58,6 +58,7 @@ docs:
 bench: build
 	go run ./tools/bench -lotus bin/lotus
 
+# The Linux .deb/.rpm packages and SHA256SUMS (needs nfpm); the other installers: scripts/build-installer.ps1, build-macos-pkg.sh, build-freebsd-pkg.sh.
 dist:
 	bash scripts/release.sh $(VERSION)
 

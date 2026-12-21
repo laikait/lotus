@@ -167,3 +167,7 @@ Backlog (from `docs/roadmap/1.0-checklist.md`): (the application tests, includin
 ## Memory (2026-12-12)
 
 Claude's memory notes live in the repository, in `.claude/memory/` (`MEMORY.md` is the index), so they move with it to a new machine. On a new machine, point Claude's auto-memory at that folder or copy the notes into its memory directory.
+
+## Installers instead of archives (2026-12-21)
+
+The owner asked for installers, not compressed files. `scripts/release.sh` (`make dist`) now builds only the Linux `.deb`/`.rpm` (needs nfpm) and `SHA256SUMS`; the tar.gz/zip archives and `scripts/replace-windows-exe.py` are gone. `.github/workflows/release.yml` builds each installer on its own runner (Linux nfpm; Windows Inno Setup via `build-installer.ps1`, with `-ExeOnly`/`-SignedExe` for SignPath; macOS `build-macos-pkg.sh`; FreeBSD `build-freebsd-pkg.sh` in a `vmactions/freebsd-vm` VM) and a `publish` job drafts the release. Package file modes are fixed: `build-packages.sh` stages `configs/examples` with 0755/0644 (a `type: tree` entry applies `file_info.mode` to folders too, so a mode in `nfpm.yaml` makes folders unreadable). **Not run:** the new release workflow (the Windows, macOS, FreeBSD and publish jobs never ran in CI), the macOS and FreeBSD packages, SignPath. Tested: `release.sh` and `build-packages.sh` locally, the `.deb` contents.

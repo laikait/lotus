@@ -97,4 +97,4 @@ This writes `installer\lotus.ico`, `installer\lotus.png` and the `.syso` file th
 
 ## Build a release for all platforms instead
 
-`scripts/release.sh` builds the archives for Linux, FreeBSD, macOS and Windows plus `SHA256SUMS` (see `docs/architecture/packaging.md`). The installer above is separate: it is the friendly way to put LOTUS on a Windows machine, and it is built on Windows with Inno Setup.
+The Windows installer is the only Windows release file (there is no `.zip`). The release workflow builds it on a Windows machine with Inno Setup, together with the installers for the other systems (see `docs/releasing.md` and `docs/architecture/packaging.md`).

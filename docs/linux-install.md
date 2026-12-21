@@ -61,18 +61,9 @@ Upgrade: install the newer package the same way. Remove: `sudo apt remove lotus`
 | Control socket | `/run/lotus/control.sock` | `/run/lotus/control.sock` |
 | Service account | `lotus` | `lotus` |
 
-## 1. Download and check
+## 1. Get the program
 
-From the release page, get the archive for your system (`lotus-VERSION-linux-amd64.tar.gz`, `linux-arm64`, `freebsd-amd64`, `darwin-arm64`) and `SHA256SUMS`.
-
-```sh
-sha256sum -c SHA256SUMS --ignore-missing        # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
-tar xzf lotus-VERSION-linux-amd64.tar.gz
-cd lotus-VERSION-linux-amd64
-./lotus version
-```
-
-The archive holds `lotus`, `LICENSE`, `LICENSE-APACHE-2.0`, `THIRD_PARTY_NOTICES.md`, `README.md`, `SECURITY.md` and `examples/`. Keep the licence files with the program.
+On FreeBSD and macOS the release has a `.pkg` installer (`lotus-VERSION.pkg` for FreeBSD, `lotus-VERSION-arm64.pkg` for macOS; neither has been run on a real system yet, and the macOS one is not signed). Check it against `SHA256SUMS` first (`sha256sum -c SHA256SUMS --ignore-missing`; macOS: `shasum -a 256 -c`). To install by hand instead, build the program from the source: `go build -trimpath -o lotus ./cmd/lotus` (Go version in `go.mod`), then `./lotus version`. Keep the licence files (`LICENSE`, `LICENSE-APACHE-2.0`, `THIRD_PARTY_NOTICES.md`) with it.
 
 ## 2. Put it in place (as root)
 

@@ -3,7 +3,7 @@
 | | Linux | FreeBSD | Windows | macOS |
 |---|---|---|---|---|
 | Support level for 1.0 | **Tier 1** | Tier 2 | Tier 2 | development only |
-| Release files | `.tar.gz` (amd64, arm64), `.deb`, `.rpm` | `.tar.gz` (amd64) | `.zip`, setup program | `.tar.gz` (arm64) |
+| Release files | `.deb`, `.rpm` (amd64, arm64) | `.pkg` (amd64) | setup program | `.pkg` (arm64, not signed) |
 | Service | systemd unit (`lotus service install`) | rc.d script (`lotus service unit`) | Windows service (`lotus service install`, the installer) | none: run by hand |
 | Install guide | [linux-install.md](linux-install.md) | [linux-install.md](linux-install.md) ("by hand") | [windows-installer.md](windows-installer.md) | [linux-install.md](linux-install.md) (notes) |
 | Tested in CI | build, tests with the race detector | built and vetted only, **no test run** | tests with the race detector | tests with the race detector |

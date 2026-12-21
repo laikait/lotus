@@ -8,7 +8,7 @@ LOTUS release binaries for Windows are signed so that Windows shows a publisher 
 
 ## What is signed
 
-Only `lotus.exe` in the Windows release archive, and only when it was built from this repository (`github.com/laikait/lotus`) by the release workflow (`.github/workflows/release.yml`) on GitHub Actions, from a version tag. Nothing built on a developer's machine is signed. The program contains LOTUS and its Go dependencies listed in `go.mod`; there are no binary blobs.
+Only `lotus.exe` inside the Windows installer, and only when it was built from this repository (`github.com/laikait/lotus`) by the release workflow (`.github/workflows/release.yml`) on GitHub Actions, from a version tag. Nothing built on a developer's machine is signed. The program contains LOTUS and its Go dependencies listed in `go.mod`; there are no binary blobs.
 
 ## Roles
 
@@ -18,7 +18,7 @@ Only `lotus.exe` in the Windows release archive, and only when it was built from
 | Reviewers | the maintainers | read a change before it is merged |
 | Approvers | the maintainers named in `GOVERNANCE.md` | approve each signing request (a version tag) in SignPath |
 
-A tag is created only by an approver. A signing request is approved only after the draft release has been checked: the CI results are green, the archive's `SHA256SUMS` match, and the version is the one intended.
+A tag is created only by an approver. A signing request is approved only after the draft release has been checked: the CI results are green, the installers' `SHA256SUMS` match, and the version is the one intended.
 
 ## Privacy
 
@@ -33,4 +33,4 @@ Follow `SECURITY.md`. A signature that should not have been made is reported to 
 1. Get the project accepted by SignPath Foundation, and note the organization ID, project slug and signing-policy slug.
 2. In the GitHub repository settings add the variable `SIGNPATH_ORGANIZATION_ID`, and optionally `SIGNPATH_PROJECT_SLUG` (default `lotus`) and `SIGNPATH_POLICY_SLUG` (default `release-signing`), and the secret `SIGNPATH_API_TOKEN`.
 3. In SignPath create an artifact configuration for a single file, `lotus.exe`, signed with Authenticode (SHA-256, with a timestamp).
-4. Push a version tag. The workflow signs `lotus.exe`, puts it into the Windows archive and rewrites `SHA256SUMS`; the draft release then holds the signed file.
+4. Push a version tag. The workflow signs `lotus.exe` and builds the Windows installer with the signed program (`build-installer.ps1 -SignedExe`), then writes `SHA256SUMS`; the draft release then holds the installer. The installer file itself is not signed.

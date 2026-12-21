@@ -6,7 +6,10 @@
 # to this one command only.)
 #
 # Needs Go and Inno Setup 6 or 7 (https://jrsoftware.org/isdl.php, free).
-param([string]$Version = "")
+#
+# Signing (the release workflow): -ExeOnly builds bin\lotus.exe and stops, so that it can be signed; then
+# -SignedExe PATH puts that signed program into bin\lotus.exe instead of building one, and the installer packs it.
+param([string]$Version = "", [switch]$ExeOnly, [string]$SignedExe = "")
 
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -24,8 +27,13 @@ $ldflags = "-s -w -X $module/pkg/version.Version=$Version -X $module/pkg/version
 
 $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
 New-Item -ItemType Directory -Force bin, dist | Out-Null
-go build -trimpath -ldflags $ldflags -o bin\lotus.exe .\cmd\lotus
-if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+if ($SignedExe) {
+    Copy-Item -Force $SignedExe bin\lotus.exe
+} else {
+    go build -trimpath -ldflags $ldflags -o bin\lotus.exe .\cmd\lotus
+    if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+}
+if ($ExeOnly) { Write-Host "Built bin\lotus.exe"; exit 0 }
 
 $candidates = @()
 foreach ($v in "7", "6") {

@@ -48,7 +48,9 @@ contents:
     dst: /usr/share/doc/lotus/README.md
     file_info:
       mode: 0644
-  - src: configs/examples
+  # dist/pkg/examples is a copy of configs/examples that scripts/build-packages.sh gives the modes 0755 (folders)
+  # and 0644 (files): a tree keeps the modes of the checkout otherwise, and a mode set here would hit folders too.
+  - src: dist/pkg/examples
     dst: /usr/share/doc/lotus/examples
     type: tree
 
