@@ -7,6 +7,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -130,6 +131,9 @@ type boundListener struct {
 	conf  model.Listener
 	srv   *http.Server
 	https bool
+	// h3TLS is a copy of srv.TLSConfig made before serving starts: net/http changes srv.TLSConfig (for HTTP/2) on
+	// the serving goroutine, so HTTP/3, which may start later, must not read it.
+	h3TLS *tls.Config
 	ln    net.Listener
 	raw   net.Listener   // ln without the connection limiter or the PROXY header reader, for passing the socket to a new binary
 	h3    *h3Listener    // HTTP/3 on the same port number; nil when off

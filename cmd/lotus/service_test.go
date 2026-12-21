@@ -43,6 +43,10 @@ func TestServiceUnitCommand(t *testing.T) {
 		if code != exitOK || !strings.Contains(out, "/srv/x.conf") {
 			t.Errorf("%d %s %s", code, out, errOut)
 		}
+	case "darwin":
+		if code != exitOK || !strings.Contains(out, "/srv/x.conf") || !strings.Contains(out, "dev.lotus.server") {
+			t.Errorf("%d %s %s", code, out, errOut)
+		}
 	default:
 		if code != exitNotSupported {
 			t.Errorf("%d", code)

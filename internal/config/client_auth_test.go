@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,7 @@ func TestBasicAuthIsChecked(t *testing.T) {
 			t.Errorf("%s: refused:\n%s", name, format(diags))
 		case tc.wantErr == "" && name == "all three":
 			ba := res.Config.Sites[0].BasicAuth
-			if ba == nil || ba.Realm != "Staff" || len(ba.Paths) != 1 || ba.UsersFile != "/etc/lotus/htpasswd" {
+			if ba == nil || ba.Realm != "Staff" || len(ba.Paths) != 1 || !strings.HasSuffix(filepath.ToSlash(ba.UsersFile), "/etc/lotus/htpasswd") {
 				t.Errorf("compiled: %+v", ba)
 			}
 		case tc.wantErr != "" && (res != nil || !strings.Contains(format(diags), tc.wantErr)):

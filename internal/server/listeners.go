@@ -66,6 +66,9 @@ func (s *Server) newBoundListener(cfg *model.Config, l model.Listener) *boundLis
 		}, s.acmeManager, s.audit, name)
 	}
 	bl := &boundListener{conf: l, srv: srv, https: l.HTTPS}
+	if srv.TLSConfig != nil {
+		bl.h3TLS = srv.TLSConfig.Clone()
+	}
 	lh.bl = bl
 	return bl
 }

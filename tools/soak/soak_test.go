@@ -236,7 +236,9 @@ func TestInterruptedRunFails(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", exe, "../../cmd/lotus").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// The deadline must fall after the server has started (a slow runner needs several seconds for that) and well
+	// before the 1-minute run ends.
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	var out, errOut bytes.Buffer
 	code := run(ctx, []string{"-lotus", exe, "-duration", "1m", "-interval", "100ms", "-min-samples", "5", "-reload-every", "0"}, &out, &errOut)

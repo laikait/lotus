@@ -110,7 +110,7 @@ func (s *Server) startH3(bl *boundListener, limits model.Limits) error {
 		MaxIncomingStreams: 100,
 		MaxIdleTimeout:     time.Duration(limits.IdleTimeout),
 	}
-	ln, err := quic.ListenEarly(udp, http3.ConfigureTLSConfig(bl.srv.TLSConfig.Clone()), qc)
+	ln, err := quic.ListenEarly(udp, http3.ConfigureTLSConfig(bl.h3TLS.Clone()), qc)
 	if err != nil {
 		udp.Close()
 		return fmt.Errorf("http3: %w", err)

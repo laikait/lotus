@@ -58,10 +58,12 @@ func TestPHPFPMContainer(t *testing.T) {
 		t.Skipf("docker could not start %s: %v\n%s", image, err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command(docker, "rm", "-f", name).Run() })
+	// docker's port proxy accepts connections before php-fpm runs, so a successful dial proves nothing: wait for
+	// php-fpm's own "ready to handle connections" line.
 	up := false
-	for i := 0; i < 100 && !up; i++ {
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond); err == nil {
-			c.Close()
+	for i := 0; i < 300 && !up; i++ {
+		logs, _ := exec.Command(docker, "logs", name).CombinedOutput()
+		if strings.Contains(string(logs), "ready to handle connections") {
 			up = true
 		} else {
 			time.Sleep(100 * time.Millisecond)
@@ -69,7 +71,7 @@ func TestPHPFPMContainer(t *testing.T) {
 	}
 	if !up {
 		logs, _ := exec.Command(docker, "logs", name).CombinedOutput()
-		t.Fatalf("php-fpm did not open port %d:\n%s", port, logs)
+		t.Fatalf("php-fpm did not become ready on port %d:\n%s", port, logs)
 	}
 
 	cfg.PHPBackends = []model.PHPBackend{{Name: "app", Network: "tcp", Address: fmt.Sprintf("127.0.0.1:%d", port), Timeout: model.Duration(10 * time.Second)}}
