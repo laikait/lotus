@@ -87,7 +87,7 @@ type MetricsSpec struct {
 
 // SettingsSpec holds the groups. A nil group (or an empty list) is not written by the managed file.
 type SettingsSpec struct {
-	DefaultSite    string           `json:"default_site,omitempty"` // "none", or the name of a site; "": the first site is the default
+	DefaultSite    string           `json:"default_site,omitempty"` // "none" or "" (the 404 page), "first", or the name of a site
 	Limits         *LimitsSpec      `json:"limits,omitempty"`
 	Runtime        *RuntimeSpec     `json:"runtime,omitempty"`
 	TrustedProxies []string         `json:"trusted_proxies,omitempty"`
@@ -401,7 +401,7 @@ func validateServerSettings(s SettingsSpec) error {
 			return err
 		}
 	}
-	if d := s.DefaultSite; d != "" && d != "none" && (len(d) > 253 || !nameRe.MatchString(d)) {
+	if d := s.DefaultSite; d != "" && d != "none" && d != "first" && (len(d) > 253 || !nameRe.MatchString(d)) {
 		return fmt.Errorf("default site %q: use the name of a site, or none", d)
 	}
 	if err := checkNetworks("trusted proxies", s.TrustedProxies, 100); err != nil {
@@ -524,8 +524,8 @@ func renderSettings(b *strings.Builder, s SettingsSpec) {
 		}
 		b.WriteString("}\n")
 	}
-	if s.DefaultSite == "none" {
-		b.WriteString("\ndefault_site none\n")
+	if s.DefaultSite == "none" || s.DefaultSite == "first" {
+		fmt.Fprintf(b, "\ndefault_site %s\n", s.DefaultSite)
 	} else if s.DefaultSite != "" {
 		fmt.Fprintf(b, "\ndefault_site %q\n", s.DefaultSite)
 	}

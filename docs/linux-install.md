@@ -190,7 +190,7 @@ The package changes the firewall only when you say so: at a terminal, with ufw o
 | Apply a change without a restart | `sudo systemctl reload lotus` (or `lotus reload`) |
 | Restart | `sudo systemctl restart lotus`, or the Restart button of the Server page |
 | Add / list / remove a site | `lotus site add ...`, `lotus site list`, `lotus site remove NAME` |
-| Choose the default site | `lotus site default auto\|none\|NAME` |
+| Choose the default site (default: none, the 404 page) | `lotus site default auto\|none\|first\|NAME` |
 | Reopen the log files (after logrotate) | `lotus logs reopen` |
 
 ## Upgrade

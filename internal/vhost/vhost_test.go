@@ -106,10 +106,11 @@ func TestBuildWithChoosesTheDefault(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		"the first site by default": {"", "a", true},
-		"a named site":              {"b.test", "b", true},
-		"no default":                {NoDefault, "", false},
-		"a name this table lacks":   {"c.test", "", false},
+		"no default when unset":   {"", "", false},
+		"the first site":          {FirstSite, "a", true},
+		"a named site":            {"b.test", "b", true},
+		"no default":              {NoDefault, "", false},
+		"a name this table lacks": {"c.test", "", false},
 	} {
 		got, matched, ok := BuildWith(entries, tc.def).Lookup("unknown.test")
 		if ok != tc.ok || got != tc.want || matched {

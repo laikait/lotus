@@ -48,11 +48,17 @@ func TestSiteDefaultChoosesWhoAnswersUnknownHosts(t *testing.T) {
 	if !strings.Contains(serverFile(), `default_site "b.example.com"`) {
 		t.Errorf("a refused change altered the file:\n%s", serverFile())
 	}
-	if code, out, e := do("default", "auto"); code != exitOK || !strings.Contains(out, "first site") {
+	if code, out, e := do("default", "auto"); code != exitOK || !strings.Contains(out, "the default") {
 		t.Fatalf("auto: %d %q %q", code, out, e)
 	}
 	if strings.Contains(serverFile(), "default_site") {
 		t.Errorf("file still has the setting:\n%s", serverFile())
+	}
+	if code, out, e := do("default", "first"); code != exitOK || !strings.Contains(out, "first site") {
+		t.Fatalf("first: %d %q %q", code, out, e)
+	}
+	if !strings.Contains(serverFile(), "default_site first") {
+		t.Errorf("file:\n%s", serverFile())
 	}
 	if code, _, _ := do("default"); code != exitUsage {
 		t.Errorf("no argument: %d", code)

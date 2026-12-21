@@ -206,9 +206,9 @@ func buildDefault() *Registry {
 			Security:    "A cache holds copies of responses in memory. What is stored for one visitor can be sent to another, so only routes whose responses are the same for everybody should use one.",
 		},
 		func() *Directive {
-			d := scalar("default_site", "site", OneOf(Enum("none"), String()), "the first site",
-				"The site that answers requests whose host name matches no site: the name of a site, or none for no default site (such requests then get the 404 page). Without this directive the first site is the default.",
-				"The default site answers for every host name that is pointed at this server and has no site of its own, so its content can show up under names it does not own. none shows nobody's content for such names.")
+			d := scalar("default_site", "site", OneOf(Enum("none", "first"), String()), "none (the 404 page)",
+				"The site that answers requests whose host name matches no site (the server's IP address, or a name that points here but has no site): the name of a site, first for the first site, or none for no default site. Without this directive there is no default site and such requests get the 404 page. (Before 2026-12-23 the first site was the default; write first to keep that.)",
+				"The default site answers for every host name that is pointed at this server and has no site of its own, so its content can show up under names it does not own. none (the default) shows nobody's content for such names.")
 			d.TenantForbidden = true
 			return d
 		}(),

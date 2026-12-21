@@ -32,6 +32,8 @@ func TestSiteSelection(t *testing.T) {
 		site("b.test", nil, "web"),
 		site("admin.test", nil, "admin"),
 	)
+	// The default is the 404 page (checked below); these cases use the first site as the default.
+	cfg.DefaultSite = "first"
 	tests := []struct {
 		name, host, listener, wantSite, wantListener string
 		wantStatus                                   int
@@ -55,6 +57,10 @@ func TestSiteSelection(t *testing.T) {
 		if rep.Site != tt.wantSite || rep.Listener != tt.wantListener {
 			t.Errorf("%s: site %q on %q, want %q on %q", tt.name, rep.Site, rep.Listener, tt.wantSite, tt.wantListener)
 		}
+	}
+	none := cfgWith(site("a.test", nil, "web"))
+	if rep := Explain(none, Request{Host: "nope.test", Path: "/", Listener: "web"}, nil); rep.Outcome.Status != 404 || rep.Site != "" {
+		t.Errorf("without default_site an unknown host must get the 404 page: site %q outcome %+v", rep.Site, rep.Outcome)
 	}
 	rep := Explain(cfg, Request{Host: "x.test", Path: "/", Listener: "nonexistent"}, nil)
 	if rep.Outcome.Status != 404 {

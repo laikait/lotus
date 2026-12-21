@@ -131,10 +131,17 @@ func TestQuickStartWalkthrough(t *testing.T) {
 			t.Errorf("GET / with Host %s: %d %.80q", host, st, body)
 		}
 	}
-	// Without `default_site` the first site answers every host name no site has (docs/architecture/admin.md, "Default site");
-	// `lotus site default none` turns that off.
+	// Without `default_site` nobody answers a host name no site has (the 404 page); `lotus site default first` gives
+	// that to the first site (docs/architecture/admin.md, "Default site"), `none` writes the default down.
+	if st, _ := get("other.example", "/"); st != 404 {
+		t.Errorf("a host no site has, by default: status %d, want 404", st)
+	}
+	c, o, e = runCLI("site", "default", "first", "--config", conf)
+	must(c, o, e, "site default first")
+	c, o, e = runCLI("reload", "--control", sock)
+	must(c, o, e, "reload")
 	if st, _ := get("other.example", "/"); st != 200 {
-		t.Errorf("a host no site has, default site on: status %d, want 200", st)
+		t.Errorf("a host no site has, default site first: status %d, want 200", st)
 	}
 	c, o, e = runCLI("site", "default", "none", "--config", conf)
 	must(c, o, e, "site default none")

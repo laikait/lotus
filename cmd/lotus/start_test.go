@@ -51,6 +51,7 @@ func siteConfig(t *testing.T, port int, extra string) (cfgPath, root string) {
 	// Forward slashes keep the path valid inside a quoted string on Windows.
 	cfg := fmt.Sprintf(`lotus_config_version 1
 server {
+    default_site first
     listen "http" { address "127.0.0.1:%d" }
     site "localhost" {
         root "%s"

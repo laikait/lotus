@@ -77,11 +77,12 @@ func siteConf(name, root string, listeners ...string) model.Site {
 
 func baseConfig(sites ...model.Site) *model.Config {
 	return &model.Config{
-		Version:   1,
-		Limits:    model.DefaultLimits(),
-		TLS:       model.TLS{MinVersion: "1.2"},
-		Listeners: []model.Listener{{Name: "http", Address: "127.0.0.1:0"}},
-		Sites:     sites,
+		Version:     1,
+		DefaultSite: "first", // see start: reloads in tests keep the first site as their default too
+		Limits:      model.DefaultLimits(),
+		TLS:         model.TLS{MinVersion: "1.2"},
+		Listeners:   []model.Listener{{Name: "http", Address: "127.0.0.1:0"}},
+		Sites:       sites,
 	}
 }
 
@@ -91,6 +92,10 @@ type harness struct {
 	stderr *syncBuffer
 	logs   *syncBuffer // server events
 }
+
+// keepDefaultSite stops start from giving a config without default_site the first site as its default (the product's
+// default is the 404 page): the tests of that default set it.
+var keepDefaultSite bool
 
 // start builds and starts a server, and stops it when the test ends.
 func start(t *testing.T, cfg *model.Config, mutate ...func(*Options)) *harness {
@@ -103,6 +108,13 @@ func start(t *testing.T, cfg *model.Config, mutate ...func(*Options)) *harness {
 	}
 	for _, m := range mutate {
 		m(&opts)
+	}
+	if cfg.DefaultSite == "" && !keepDefaultSite {
+		// Most tests reach their one site by whatever host name or address is handy; the product's default (the 404 page)
+		// has its own tests (TestSecurityDefaultSiteDecidesWhoAnswersAnUnknownHost, TestUnknownHostGetsThe404PageByDefault).
+		c := *cfg
+		c.DefaultSite = "first"
+		cfg = &c
 	}
 	srv, err := New(cfg, opts)
 	if err != nil {

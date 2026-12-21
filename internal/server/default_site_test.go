@@ -6,14 +6,17 @@ import (
 )
 
 // default_site decides who answers a host name that no site has: nobody (the 404 page), a chosen site, or, when the
-// setting is absent, the first site as before.
+// setting is absent, nobody (the 404 page; before 2026-12-23 it was the first site, which is now written "first").
 func TestSecurityDefaultSiteDecidesWhoAnswersAnUnknownHost(t *testing.T) {
+	keepDefaultSite = true
+	t.Cleanup(func() { keepDefaultSite = false })
 	for name, tc := range map[string]struct {
 		setting string
 		status  int
 		body    string // text the response must hold
 	}{
-		"absent: the first site": {"", 200, "first-site"},
+		"absent: the 404 page":   {"", 404, ">404</h1>"},
+		"first: the first site":  {"first", 200, "first-site"},
 		"none: the 404 page":     {"none", 404, ">404</h1>"},
 		"a chosen site":          {"b.test", 200, "second-site"},
 		"a site not on the list": {"zz.test", 404, ">404</h1>"},

@@ -14,7 +14,7 @@ func TestTheDefaultSiteIsChosenOnTheSettingsPage(t *testing.T) {
 		}
 	}
 
-	// The page is told the sites, and the group starts at the default (the first site).
+	// The page is told the sites, and the group starts at the default (none: the 404 page).
 	a, raw := getSettings(t, e, cookie)
 	if a.Sources["default_site"] != "default" || !strings.Contains(raw, `"sites":["a.example.com","b.example.com"]`) {
 		t.Fatalf("settings: %s", raw)
@@ -32,6 +32,12 @@ func TestTheDefaultSiteIsChosenOnTheSettingsPage(t *testing.T) {
 	}
 
 	// A site by name (the case does not matter).
+	if rec := e.do("PUT", "/v1/settings/default_site", `{"default_site":"first"}`, csrf, cookie); rec.Code != 200 {
+		t.Fatalf("first: %d %s", rec.Code, rec.Body)
+	}
+	if text := serverFileText(e); !strings.Contains(text, "\ndefault_site first\n") {
+		t.Errorf("file:\n%s", text)
+	}
 	if rec := e.do("PUT", "/v1/settings/default_site", `{"default_site":"B.example.com"}`, csrf, cookie); rec.Code != 200 {
 		t.Fatalf("a site: %d %s", rec.Code, rec.Body)
 	}
@@ -58,7 +64,7 @@ func TestTheDefaultSiteIsChosenOnTheSettingsPage(t *testing.T) {
 		t.Errorf("deleting the default site: %d %s", rec.Code, rec.Body)
 	}
 
-	// Reset: the first site is the default again, and the line is gone.
+	// Reset: the 404 page is the default again, and the line is gone.
 	if rec := e.do("DELETE", "/v1/settings/default_site", "", csrf, cookie); rec.Code != 200 {
 		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
 	}

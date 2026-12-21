@@ -47,6 +47,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	idle := fs.Int("idle", 8000, "idle connections for the memory-per-connection measurement (Linux only; 0 turns it off; below a few thousand the figure is noise)")
 	fs.StringVar(&phpCGI, "php-cgi", "", "path of a real php-cgi: adds the php-real scenario (4 processes started by LOTUS)")
 	jsonOut := fs.String("json", "", "write the results to this file as JSON")
+	vs := fs.String("vs", "", "compare LOTUS with other servers on the same machine: nginx, apache or nginx,apache (see docs/benchmarks.md)")
+	nginxBin := fs.String("nginx", "", "the nginx program for -vs (default: the one on PATH)")
+	apacheBin := fs.String("apache", "", "the Apache program (apache2 or httpd) for -vs (default: the one on PATH)")
+	apacheMods := fs.String("apache-modules", "", "the folder of Apache's modules for -vs (default: looked for in the usual places)")
+	repeats := fs.Int("repeats", 3, "-vs: how many times each scenario is measured on each server (the median is reported)")
 	baseline := fs.String("baseline", "", "compare with the results in this JSON file and fail on a regression")
 	maxMem := fs.Float64("max-mem-rise", 50, "regression limit: percent more memory per idle connection than the baseline")
 	maxDrop := fs.Float64("max-rps-drop", 25, "regression limit: percent less requests per second than the baseline")
@@ -64,6 +69,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if *vs != "" {
+		return runVS(vsOptions{
+			Lotus: exe, Servers: strings.Split(*vs, ","), Nginx: *nginxBin, Apache: *apacheBin, ApacheModules: *apacheMods,
+			Connections: *conns, Duration: *duration, Warmup: *warmup, Repeats: *repeats, PHPCGI: phpCGI, JSON: *jsonOut,
+		}, stdout, stderr)
+	}
 	env, err := startEnv(exe)
 	if err != nil {
 		fmt.Fprintln(stderr, "bench:", err)
@@ -174,6 +185,11 @@ type env struct {
 	fcgi    net.Listener
 	dir     string
 	metrics string // URL of the server's metrics page (loopback)
+
+	// What the comparison with other servers (vs.go) serves the same way: the web root, the certificate and the stub
+	// backend's port.
+	www, certPath, keyPath string
+	backendPort            int
 }
 
 func (e *env) stop() {
@@ -294,6 +310,7 @@ func startEnv(exe string) (*env, error) {
 		return nil, err
 	}
 	e.metrics = fmt.Sprintf("http://127.0.0.1:%d/metrics", mport)
+	e.www, e.certPath, e.keyPath, e.backendPort = www, certPath, keyPath, bp
 	cfg := fmt.Sprintf(`lotus_config_version 1
 
 server {

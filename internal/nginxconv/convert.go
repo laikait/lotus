@@ -822,6 +822,11 @@ func (c *conv) render() string {
 	o.line("lotus_config_version 1")
 	o.blank()
 	o.open("server")
+	// Nginx answers a request for a host it has no server for with its default server (the one marked default_server,
+	// else the first). The sites below are ordered that way, and LOTUS's own default is the 404 page, so say it.
+	o.comment("A host name no site has is answered by the first site below, as Nginx's default server does.")
+	o.line("default_site first")
+	o.blank()
 
 	if len(c.listeners) == 0 {
 		// LOTUS needs a listener; say plainly that this one is not from Nginx.

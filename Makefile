@@ -16,7 +16,7 @@ GOVULNCHECK_VERSION := v1.10.0
 
 PLATFORMS := linux/amd64 linux/arm64 freebsd/amd64 windows/amd64 darwin/arm64
 
-.PHONY: all build test race vet fmt fmt-check lint vuln cross dist docs bench check clean security reload-stress soak
+.PHONY: all build test race vet fmt fmt-check lint vuln cross dist docs bench bench-vs check clean security reload-stress soak
 
 all: check build
 
@@ -57,6 +57,11 @@ docs:
 
 bench: build
 	go run ./tools/bench -lotus bin/lotus
+
+# LOTUS next to Nginx and Apache on this machine (docs/benchmarks.md, "Comparing with Nginx and Apache"). Servers that
+# are not installed are skipped; give a program with NGINX=/path or APACHE=/path.
+bench-vs: build
+	go run ./tools/bench -lotus bin/lotus -vs nginx,apache $(if $(NGINX),-nginx $(NGINX)) $(if $(APACHE),-apache $(APACHE))
 
 # The Linux .deb/.rpm packages and SHA256SUMS (needs nfpm); the other installers: scripts/build-installer.ps1, build-macos-pkg.sh, build-freebsd-pkg.sh.
 dist:

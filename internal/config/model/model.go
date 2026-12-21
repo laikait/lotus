@@ -60,7 +60,7 @@ type Config struct {
 	PHPBackends    []PHPBackend   `json:"php_backends"`
 	Upstreams      []Upstream     `json:"upstreams,omitempty"`
 	Caches         []CacheZone    `json:"caches,omitempty"`
-	// DefaultSite answers requests whose host matches no site: "" the first site, "none" nobody, or a site's name.
+	// DefaultSite answers requests whose host matches no site: "" or "none" nobody (the 404 page), "first" the first site, or a site's name.
 	DefaultSite string `json:"default_site,omitempty"`
 	// AuditLog is the security audit log file; "" for none.
 	AuditLog string `json:"audit_log,omitempty"`

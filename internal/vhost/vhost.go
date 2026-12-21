@@ -35,23 +35,27 @@ type Entry[T any] struct {
 	Hosts []string // exact names and "*.suffix" wildcards, already lowercase
 }
 
-// NoDefault, given to BuildWith, means that a host that matches no site is answered by nobody.
+// NoDefault, given to BuildWith, means that a host that matches no site is answered by nobody. It is also what ""
+// (default_site not written) means: a visit by IP address, or by a name no site has, gets the 404 page.
 const NoDefault = "none"
 
-// Build creates a table. The first entry is the default for requests whose
-// host matches nothing. If two entries claim the same name, the first wins
-// (the compiler rejects such configurations, so this only matters in tests).
-func Build[T any](entries []Entry[T]) *Table[T] { return BuildWith(entries, "") }
+// FirstSite, given to BuildWith, makes the first entry the default (the behaviour before 2026-12-23).
+const FirstSite = "first"
 
-// BuildWith is Build with the default site chosen: "" is the first entry (as Build does), NoDefault is no default (Lookup
-// then reports ok=false for a host that matches nothing), anything else is the entry with that Name (no default if
-// there is no such entry in this table).
+// Build creates a table. The first entry is the default for requests whose
+// host matches nothing (the server itself passes its default_site, whose default is none). If two entries claim the same name, the first wins
+// (the compiler rejects such configurations, so this only matters in tests).
+func Build[T any](entries []Entry[T]) *Table[T] { return BuildWith(entries, FirstSite) }
+
+// BuildWith is Build with the default site chosen: FirstSite is the first entry (as Build does), "" and NoDefault are
+// no default (Lookup then reports ok=false for a host that matches nothing), anything else is the entry with that
+// Name (no default if there is no such entry in this table).
 func BuildWith[T any](entries []Entry[T], defaultSite string) *Table[T] {
 	t := &Table[T]{exact: map[string]T{}}
 	seenWild := map[string]bool{}
 	for i, e := range entries {
 		switch {
-		case defaultSite == "" && i == 0, defaultSite != "" && defaultSite != NoDefault && e.Name == defaultSite && t.def == nil:
+		case defaultSite == FirstSite && i == 0, defaultSite != "" && defaultSite != NoDefault && defaultSite != FirstSite && e.Name == defaultSite && t.def == nil:
 			v := e.Value
 			t.def = &v
 		}

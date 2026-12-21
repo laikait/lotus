@@ -1245,7 +1245,7 @@ func (c *compiler) crossChecks(cfg *model.Config) {
 		seenHost[cl.key] = cl
 	}
 
-	if n := cfg.DefaultSite; n != "" && n != "none" {
+	if n := cfg.DefaultSite; n != "" && n != "none" && n != "first" {
 		found := false
 		for _, s := range cfg.Sites {
 			if s.Name == n {
@@ -1255,7 +1255,7 @@ func (c *compiler) crossChecks(cfg *model.Config) {
 		if !found {
 			c.diags.ErrorHint(c.defaultSitePos, diag.CodeInvalidValue,
 				fmt.Sprintf("default_site names the site %q, which is not defined", n),
-				"use the name of a site, or none for no default site")
+				"use the name of a site, first for the first site, or none for no default site")
 		}
 	}
 

@@ -80,7 +80,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`connect_timeout`](connect_timeout.md) | Time allowed to connect to a backend (and finish its TLS handshake). | `upstream` |
 | [`control`](control.md) | Settings for the local control channel used by the lotus command. | `server` |
 | [`cookie`](cookie.md) | Tests a cookie. | `match` |
-| [`default_site`](default_site.md) | The site that answers requests whose host name matches no site: the name of a site, or none for no default site (such requests then get the 404 page). | `server` |
+| [`default_site`](default_site.md) | The site that answers requests whose host name matches no site (the server's IP address, or a name that points here but has no site): the name of a site, first for the first site, or none for no default site. | `server` |
 | [`disk_max_entry_size`](disk_max_entry_size.md) | Largest response body that is kept on disk. | `cache` |
 | [`disk_max_size`](disk_max_size.md) | Most disk space the zone's files may use. | `cache` |
 | [`dns`](dns.md) | How LOTUS publishes the DNS record for a dns-01 validation. | `acme` |

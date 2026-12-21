@@ -43,6 +43,49 @@ Per scenario it reports requests per second, latency percentiles (p50, p90, p99,
 - **Short runs are noisy.** Use 10 s or more and run more than once; differences below roughly 10% are noise on a desktop. Close other programs. On laptops, plug in and disable power saving.
 - **Timer resolution:** on Windows the clock has a coarse tick, so very small latencies read as 0.
 
+## Comparing with Nginx and Apache
+
+```text
+make bench-vs                                              # LOTUS, then every one of nginx and apache that is installed
+make bench-vs NGINX=/opt/nginx/sbin/nginx                  # a program that is not on PATH
+go run ./tools/bench -lotus bin/lotus -vs nginx,apache -duration 5s -repeats 3 -json vs.json
+```
+
+Nothing is installed and no service is touched: each server runs as an ordinary process from a private folder on loopback ports (no root), serves the same files, the same stub backend (for the proxy scenario) and the same self-signed certificate, and only the processes the tool started are stopped. A program that is not installed is skipped with a message.
+
+**Method.** All servers are up at the same time. For each scenario the tool measures every server in turn with the *same* client (Go's `net/http`, closed loop, 64 connections), and repeats that three times round and round, so a drift of the machine (heat, other programs) hits all servers alike. The row shows the **median** run. Before measuring, the tool fetches each URL from each server and compares status, body (SHA-256) and whether it was compressed; a server whose answers differ from LOTUS's is left out. A row where any server had errors shows no ratio.
+
+**Equivalent settings** (the tool writes these configurations itself; read `nginxConfig` and `apacheConfig` in `tools/bench/vs.go`):
+
+| | LOTUS | Nginx | Apache |
+|---|---|---|---|
+| Workers | Go runtime, all CPUs | `worker_processes` = CPUs | event MPM, 8 processes × 64 threads |
+| Logs | access log off (none configured) | `access_log off` | no access log |
+| Keep-alive | on | on, 1,000,000 requests | on, unlimited requests |
+| Static files | built-in, `sendfile` where the OS offers it | `sendfile on; tcp_nopush on` | `EnableSendfile On` |
+| gzip | level 5, `text/plain`, from 1 KiB | level 5, same type and size | `DeflateCompressionLevel 5`, same type |
+| Proxy | pooled keep-alive connections | `keepalive 64` upstream, HTTP/1.1 | `mod_proxy_http`, connections reused |
+| TLS | TLS 1.2 and 1.3, ECDSA P-256 certificate | same | same |
+| HTTP/2 | on | on | `Protocols h2 http/1.1` |
+
+Not compared, because there is no equivalent or no honest way: LOTUS's `/ping` route (a small static file stands in), cache zones, `.htaccess`, HTTP/3 (most Nginx and Apache builds lack it), WebSocket. `-php-cgi PATH` adds `php-real`: the same `php-cgi` runs 4 workers behind LOTUS (its managed pool) and, as a FastCGI server, behind Nginx and Apache (**never run: no php-cgi on the development machine**).
+
+**First observation, not a published result.** Ubuntu 26.10, 8 CPUs, one run of 3 s per scenario, three repeats, 64 connections, load generator on the same machine; LOTUS development build, Nginx 1.30.4 (from the distribution package, run privately), Apache 2.4.68 (event MPM). Requests per second, and each server's value divided by LOTUS's:
+
+| Scenario | LOTUS | Nginx | Apache |
+|---|---|---|---|
+| static-1k | 38,918 | 72,545 (1.86×) | 35,616 (0.92×) |
+| static-100k | 20,469 | 44,528 (2.18×) | 27,298 (1.33×) |
+| static-gzip | 21,042 | 10,482 (0.50×) | 7,923 (0.38×) |
+| proxy | 19,017 | 47,912 (2.52×) | 25,930 (1.36×) |
+| not-found | 48,669 | 81,327 (1.67×) | 38,872 (0.80×) |
+| tls-static-1k | 36,406 | 56,557 (1.55×) | 28,116 (0.77×) |
+| tls-handshake | 3,148 | 3,125 (0.99×) | 2,547 (0.81×) |
+| h2-static-1k | 23,631 | 35,933 (1.52×) | 13,459 (0.57×) |
+| h2-static-100k | 3,681 | 5,175 (1.41×) | 4,080 (1.11×) |
+
+What this says, and what it does not. On this machine Nginx served 1.5 to 2.5 times as many small static files, proxied answers and 404s as LOTUS did, and LOTUS was ahead of both on compressing on the fly (it caches nothing here: the difference is the compressor) and level with Nginx on TLS handshakes. Apache was close to LOTUS on small files and ahead of it on large files and proxying. Differences of 10% or less are noise. The load generator shares the CPUs with the server being measured, and Go's client is slower than `wrk`, so the absolute numbers are low for all three; only the ratios on one machine mean anything, and they were measured once. LOTUS's static path checks every path component (`Lstat`) and does extra work per request for safety; whether that explains the gap was not profiled here. Nginx is the faster server for plain static serving and reverse proxying today; do not claim otherwise.
+
 ## First observation (not a published result)
 
 On the development machine, one run of 2–3 seconds per scenario showed these requests per second (32 connections):

@@ -1593,7 +1593,7 @@
     { id: "default_site", title: "Default site",
       desc: "Which site answers a request for a host name that no site has (for example a new domain you pointed here before making its site, or the server's IP address). Applies at once.",
       fields: [{ k: "default_site", label: "Default site", type: "select", options: [],
-        hint: "None: such requests get the plain 404 page, and nobody's content shows under a name it does not own. The first site: the first one in the list on the Sites page answers (the older behaviour)." }] },
+        hint: "None (the default): such requests get the plain 404 page, and nobody's content shows under a name it does not own. The first site: the first one in the list on the Sites page answers (how LOTUS behaved before December 2026)." }] },
     { id: "limits", title: "Limits and timeouts", restart: true,
       desc: "How many connections the server accepts and how long it waits for clients. Too high a limit lets one client use up the server; too low a timeout cuts off slow uploads.",
       fields: [
@@ -1699,8 +1699,8 @@
     if (def.id === "default_site") {
       // The choices are the sites there are now, and the one that is set even if it is gone.
       var f0 = def.fields[0], cur0 = values.default_site, names = (data.sites || []).slice();
-      if (cur0 && cur0 !== "none" && names.indexOf(cur0) < 0) names.push(cur0);
-      f0.options = [["", "The first site (as before)"], ["none", "None: unknown host names get the 404 page"]].concat(names.map(function (n) { return [n, n]; }));
+      if (cur0 && cur0 !== "none" && cur0 !== "first" && names.indexOf(cur0) < 0) names.push(cur0);
+      f0.options = [["", "None: unknown host names get the 404 page (default)"], ["first", "The first site (the older behaviour)"]].concat(names.map(function (n) { return [n, n]; }));
     }
     var grid = el("div", null, "grid2");
     def.fields.forEach(function (f) {
