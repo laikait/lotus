@@ -862,6 +862,11 @@ func (c *conv) routeCache(o *out, sc *scope, d *Node, kind string, hasProxy, has
 	}
 	for _, n := range []string{kind + "_cache_bypass", kind + "_no_cache"} {
 		if b := sc.one(n); b != nil {
+			if n == kind+"_cache_bypass" && hardRefreshOnly(b.Args) {
+				lines = append(lines, "client_refresh 10s")
+				c.flag(o, b, Approximated, "Nginx skips the cache for every request that carries Cache-Control or Pragma. LOTUS asks the backend for such a request at most once per 10 seconds for each URL (client_refresh), so a visitor's reload still refreshes the copy but a flood of reloads can't bypass it")
+				continue
+			}
 			c.flag(o, b, Unsupported, "LOTUS skips the cache for requests with cookies (see bypass_cookies) and never keeps responses that set cookies or say private or no-store; other conditions can't be set")
 		}
 	}
@@ -884,4 +889,18 @@ func hasLine(lines []string, prefix string) bool {
 		}
 	}
 	return false
+}
+
+// hardRefreshOnly says whether a cache bypass condition is only about the
+// headers a browser's reload sends.
+func hardRefreshOnly(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	for _, a := range args {
+		if a != "$http_cache_control" && a != "$http_pragma" {
+			return false
+		}
+	}
+	return true
 }

@@ -213,7 +213,7 @@ func TestTheWholeSample(t *testing.T) {
 	if res.Count(Unsupported) != 0 {
 		t.Errorf("nothing in the sample is unsupported: %+v", res.Issues)
 	}
-	wantIssue(t, res, "proxy_cache_path", Approximated, "memory")
+	wantIssue(t, res, "proxy_cache_path", Approximated, "disk_max_size")
 }
 
 func TestStaticSite(t *testing.T) {
@@ -665,7 +665,7 @@ func TestCache(t *testing.T) {
             }
         }
     }`)
-	has(t, res, `cache "pages" {`, "max_size 500mib", `cache "php"`, "ttl 10m", "negative_ttl 30s", "stale_if_error 1h", "lock_timeout 3s", "ttl 5m")
+	has(t, res, `cache "pages" {`, `path "/c"`, "disk_max_size 500mib", "disk_max_entry_size 500mib", `path "/f"`, "disk_max_size 10gib", `cache "php"`, "ttl 10m", "negative_ttl 30s", "stale_if_error 1h", "lock_timeout 3s", "ttl 5m")
 	wantIssue(t, res, "proxy_cache_use_stale", Approximated, "without a time limit")
 	noIssue(t, res, "proxy_cache_key")
 
@@ -676,7 +676,7 @@ func TestCache(t *testing.T) {
                 proxy_pass http://127.0.0.1:9000;
                 proxy_cache pages;
                 proxy_cache_key "$host$uri$cookie_lang";
-                proxy_cache_bypass $http_pragma;
+                proxy_cache_bypass $cookie_nocache;
                 proxy_no_cache $http_authorization;
                 proxy_cache_valid 302 1m;
             }
@@ -861,7 +861,7 @@ http {
     map $uri $x { default 1; }
     server {
         listen 80; server_name a.test; root /srv;
-        auth_basic "Private";
+        location /p/ { auth_basic "Private"; auth_basic_user_file /etc/nginx/htpasswd; }
         location /files/ { alias /data/files/; autoindex on; expires 7d; }
         location /secret/ { internal; }
         location /x/ { set $a 1; charset utf-8; ssi on; some_third_party_thing on; }
@@ -879,6 +879,19 @@ http {
 	has(t, res, "# nginx line", "alias /data/files/;", "expires 7d;")
 	if !res.NeedsReview() {
 		t.Error("a configuration with unsupported directives needs review")
+	}
+}
+
+func TestServerBasicAuth(t *testing.T) {
+	res := convert(t, `http { server { listen 80; server_name a.test; root /srv; auth_basic "Staff only"; auth_basic_user_file /etc/nginx/htpasswd; } }`)
+	has(t, res, `auth_basic_users "/etc/nginx/htpasswd"`, `auth_basic_realm "Staff only"`)
+	wantIssue(t, res, "auth_basic", Approximated, "lock")
+	res = convert(t, `http { server { listen 80; server_name a.test; root /srv; auth_basic "x"; auth_basic_user_file htpasswd; } }`)
+	has(t, res, "CHANGE-ME-htpasswd")
+	wantIssue(t, res, "auth_basic", Unsupported, "absolute")
+	res = convert(t, `http { server { listen 80; server_name a.test; root /srv; auth_basic off; } }`)
+	if strings.Contains(res.Config, "auth_basic_users") {
+		t.Errorf("auth_basic off produced a password:\n%s", res.Config)
 	}
 }
 
@@ -1044,4 +1057,51 @@ func TestClientCertificates(t *testing.T) {
 	res = convert(t, site(`ssl_verify_client on; ssl_client_certificate /ca.pem; ssl_verify_depth 99;`))
 	has(t, res, "client_verify_depth 10")
 	wantIssue(t, res, "ssl_verify_depth", Approximated, "at most 10")
+}
+
+func TestClientOCSP(t *testing.T) {
+	site := func(body string) string {
+		return `http { server { listen 443 ssl; server_name a.test; ssl_certificate /c.pem; ssl_certificate_key /k.pem; ssl_verify_client on; ssl_client_certificate /ca.pem; ` + body + ` } }`
+	}
+	res := convert(t, site(`ssl_ocsp leaf;`))
+	has(t, res, "client_ocsp hard")
+	res = convert(t, site(`ssl_ocsp on; ssl_ocsp_responder http://ocsp.internal;`))
+	has(t, res, "client_ocsp hard")
+	wantIssue(t, res, "ssl_ocsp", Approximated, "whole chain")
+	wantIssue(t, res, "ssl_ocsp_responder", Unsupported, "can't be set")
+	res = convert(t, site(`ssl_ocsp off;`))
+	if strings.Contains(res.Config, "client_ocsp") {
+		t.Errorf("off produced client_ocsp:\n%s", res.Config)
+	}
+}
+
+func TestCachePathOddFolders(t *testing.T) {
+	res := convert(t, `http {
+        proxy_cache_path /c keys_zone=a:10m max_size=1g;
+        proxy_cache_path /c keys_zone=b:10m max_size=2g;
+        proxy_cache_path cache keys_zone=c:10m max_size=2g;
+        server { listen 80; server_name a.test; location / { proxy_pass http://127.0.0.1:9000; proxy_cache a; } }
+    }`)
+	has(t, res, `cache "a" {`, `path "/c"`, `cache "b"`, `cache "c"`)
+	if strings.Count(res.Config, `path "`) != 1 {
+		t.Errorf("one folder, one zone:\n%s", res.Config)
+	}
+	wantIssue(t, res, "proxy_cache_path", Approximated, "belongs to one zone")
+	wantIssue(t, res, "proxy_cache_path", Approximated, "plain absolute path")
+}
+
+func TestCacheBypassOnReload(t *testing.T) {
+	res := convert(t, `http {
+        proxy_cache_path /c keys_zone=pages:10m;
+        server { listen 80; server_name a.test;
+            location /a/ { proxy_pass http://127.0.0.1:9000; proxy_cache pages; proxy_cache_bypass $http_cache_control $http_pragma; }
+            location /b/ { proxy_pass http://127.0.0.1:9000; proxy_cache pages; proxy_cache_bypass $cookie_x; }
+        }
+    }`)
+	has(t, res, "client_refresh 10s")
+	if strings.Count(res.Config, "client_refresh 10s") != 1 {
+		t.Errorf("only the reload condition maps:\n%s", res.Config)
+	}
+	wantIssue(t, res, "proxy_cache_bypass", Approximated, "at most once per 10 seconds")
+	wantIssue(t, res, "proxy_cache_bypass", Unsupported, "can't be set")
 }

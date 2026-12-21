@@ -74,13 +74,14 @@ func TestCompileCacheDiskTier(t *testing.T) {
     cache "pages" {
         path "/var/cache/lotus/pages"
         disk_max_size 10gib
+        disk_max_entry_size 512mib
     }
     cache "other" {
         path "/var/cache/lotus/pages2"
         disk_max_size 1gib
     }
     cache "mem"`, `route "/" { proxy "app" }`))
-	if z := c.Caches[0]; z.Path != abs("/var/cache/lotus/pages") || z.DiskMaxSize != 10<<30 {
+	if z := c.Caches[0]; z.Path != abs("/var/cache/lotus/pages") || z.DiskMaxSize != 10<<30 || z.DiskMaxEntry != 512<<20 {
 		t.Errorf("pages: %+v", z)
 	}
 	if z := c.Caches[1]; z.Path != abs("/var/cache/lotus/pages2") {
@@ -140,6 +141,14 @@ func TestCacheErrors(t *testing.T) {
 		"disk smaller than an entry": {`cache "pages" { max_entry_size 2mib
  path "/var/cache/lotus/a"
  disk_max_size 1mib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "smaller than max_entry_size"},
+		"big entries without a path": {`cache "pages" { disk_max_entry_size 64mib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "disk_max_entry_size needs path"},
+		"big entries below memory's": {`cache "pages" { max_entry_size 2mib
+ path "/var/cache/lotus/a"
+ disk_max_size 1gib
+ disk_max_entry_size 1mib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "disk_max_entry_size (1048576 bytes) is smaller"},
+		"big entries above the disk": {`cache "pages" { path "/var/cache/lotus/a"
+ disk_max_size 1gib
+ disk_max_entry_size 2gib }`, `route "/" { proxy "app" }`, diag.CodeInvalidValue, "larger than disk_max_size"},
 		"same folder twice": {`cache "a" { path "/var/cache/lotus/x"
  disk_max_size 1gib }
  cache "b" { path "/var/cache/lotus/x"

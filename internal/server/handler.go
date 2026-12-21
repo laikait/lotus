@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/laikait/lotus/internal/audit"
@@ -42,6 +43,7 @@ type siteRuntime struct {
 	caches       map[string]*cache.Store    // response cache zones, by name
 	compress     *compress.Config           // on-the-fly compression; nil when the site doesn't compress
 	clientAuth   *clientAuthPolicy          // mutual TLS; nil when the site doesn't ask for client certificates
+	basicAuth    *siteAuth                  // password protection from the configuration; nil when off
 
 	// .htaccess support; ht is nil when the site doesn't read .htaccess files.
 	rate          *rateLimit                  // limit on all requests of the site
@@ -51,6 +53,7 @@ type siteRuntime struct {
 	extraHandlers sync.Map                    // static handlers with an index list a .htaccess chose
 	protected     map[string]bool             // names of the site's security_headers
 	audit         *audit.Log                  // the security audit log (nil in tests)
+	upgraded      *atomic.Int64               // the server's count of relayed upgraded connections (nil in tests that build a site by hand)
 }
 
 // listenerHandler routes the requests of one listener to its sites.
@@ -186,6 +189,9 @@ func (h *listenerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	for _, hd := range site.headers {
 		rec.Header().Set(hd.Name, hd.Value)
+	}
+	if site.basicAuth != nil && !site.basicAuth.admit(rec, r, client) {
+		return
 	}
 	site.serve(rec, r, client)
 }

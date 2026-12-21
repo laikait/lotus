@@ -284,6 +284,10 @@ type Options struct {
 	// (a conditional request) instead of sending the whole response again. 0
 	// turns it off.
 	Revalidate time.Duration
+	// ClientRefresh makes a visitor's "no-cache" request (Cache-Control no-cache
+	// or max-age=0, Pragma no-cache) go to the backend when the stored copy is at
+	// least this old. 0 serves such requests from the cache like any other.
+	ClientRefresh time.Duration
 	// LockTimeout is how long a request waits for another one that is fetching
 	// the same thing. 0 turns the wait off: every miss goes to the backend.
 	LockTimeout time.Duration
@@ -359,6 +363,24 @@ func staleUses(e *Entry, r *http.Request, o Options, now time.Time) uses {
 	}
 	u.validate = past < o.Revalidate && hasValidator(e.header) && !clientConditional(r.Header)
 	return u
+}
+
+// wantsFresh reports whether the visitor asked for a copy that was not taken from a cache (a hard refresh).
+func wantsFresh(h http.Header) bool {
+	for _, v := range h.Values("Cache-Control") {
+		for _, d := range strings.Split(v, ",") {
+			d = strings.ToLower(strings.TrimSpace(d))
+			if d == "no-cache" || strings.HasPrefix(d, "no-cache=") || d == "max-age=0" || d == `max-age="0"` {
+				return true
+			}
+		}
+	}
+	for _, v := range h.Values("Pragma") {
+		if strings.EqualFold(strings.TrimSpace(v), "no-cache") {
+			return true
+		}
+	}
+	return false
 }
 
 // conditionalNames are the request headers that make a request conditional.

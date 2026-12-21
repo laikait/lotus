@@ -249,3 +249,33 @@ func TestCachePurgeNeedsAZoneWhenThereAreSeveral(t *testing.T) {
 		t.Errorf("status of every zone: %d %q", code, out)
 	}
 }
+
+func TestWriteCacheStatusRevalidation(t *testing.T) {
+	zones := []control.CacheZone{
+		{Zone: "pages", Hits: 1, Revalidated: 12, Updating: 5, Refreshes: 4, RefreshesSkipped: 1},
+		{Zone: "plain", Hits: 1},
+	}
+	var out bytes.Buffer
+	writeCacheStatus(&out, zones, false)
+	for _, re := range []string{
+		`(?m)^ZONE\s+REVALIDATED \(304\)\s+SERVED WHILE UPDATING\s+BACKGROUND REFRESHES\s+REFRESHES SKIPPED$`,
+		`(?m)^pages\s+12\s+5\s+4\s+1$`,
+	} {
+		if !regexp.MustCompile(re).MatchString(out.String()) {
+			t.Errorf("no line matches %s in\n%s", re, out.String())
+		}
+	}
+	if regexp.MustCompile(`(?m)^plain\s+0\s+0\s+0\s+0$`).MatchString(out.String()) {
+		t.Errorf("a zone that never revalidated is in the table:\n%s", out.String())
+	}
+	out.Reset()
+	writeCacheStatus(&out, zones[1:], false)
+	if strings.Contains(out.String(), "REVALIDATED") {
+		t.Errorf("the table shows although nothing revalidated:\n%s", out.String())
+	}
+	out.Reset()
+	writeCacheStatus(&out, zones, true)
+	if !strings.Contains(out.String(), `"revalidated": 12`) {
+		t.Errorf("json: %s", out.String())
+	}
+}

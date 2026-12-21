@@ -31,6 +31,9 @@ import (
 	"time"
 )
 
+// phpCGI is the real php-cgi of the php-real scenario ("": the scenario is skipped).
+var phpCGI string
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -42,8 +45,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	conns := fs.Int("connections", 64, "simultaneous connections")
 	only := fs.String("only", "", "comma-separated scenario names to run (default all)")
 	idle := fs.Int("idle", 8000, "idle connections for the memory-per-connection measurement (Linux only; 0 turns it off; below a few thousand the figure is noise)")
+	fs.StringVar(&phpCGI, "php-cgi", "", "path of a real php-cgi: adds the php-real scenario (4 processes started by LOTUS)")
 	jsonOut := fs.String("json", "", "write the results to this file as JSON")
 	baseline := fs.String("baseline", "", "compare with the results in this JSON file and fail on a regression")
+	maxMem := fs.Float64("max-mem-rise", 50, "regression limit: percent more memory per idle connection than the baseline")
 	maxDrop := fs.Float64("max-rps-drop", 25, "regression limit: percent less requests per second than the baseline")
 	maxRise := fs.Float64("max-p99-rise", 50, "regression limit: percent more p99 latency than the baseline")
 	if err := fs.Parse(args); err != nil {
@@ -78,11 +83,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(want) > 0 && !want[sc.Name] {
 			continue
 		}
+		if sc.NeedsPHP && phpCGI == "" {
+			continue
+		}
 		base := env.baseURL
 		if sc.Secure {
 			base = env.tlsURL
 		}
+		before, _ := scrapeGC(env.metrics)
 		res := measure(base, sc, *conns, *warmup, *duration)
+		if after, ok := scrapeGC(env.metrics); ok {
+			res.GCCycles, res.GCAvgPauseMs, res.GCMaxPauseMs = before.delta(after)
+		}
 		rep.Results = append(rep.Results, res)
 		fmt.Fprintf(stdout, "%-14s %10.0f %10.2f %10.2f %10.2f %10.1f %8d\n", res.Name, res.RPS, res.P50ms, res.P90ms, res.P99ms, res.MBps, res.Errors)
 	}
@@ -139,6 +151,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		problems := Compare(base, rep, *maxDrop, *maxRise)
+		problems = append(problems, CompareMemory(base, rep, *maxMem)...)
 		for _, p := range problems {
 			fmt.Fprintln(stderr, "regression:", p)
 		}
@@ -160,6 +173,7 @@ type env struct {
 	backend *http.Server
 	fcgi    net.Listener
 	dir     string
+	metrics string // URL of the server's metrics page (loopback)
 }
 
 func (e *env) stop() {
@@ -203,12 +217,16 @@ func startEnv(exe string) (*env, error) {
 		return nil, err
 	}
 	files := map[string][]byte{
-		"small.txt":  []byte(strings.Repeat("x", 1024)),
-		"medium.bin": pseudoRandom(100 << 10),
-		"hello.php":  []byte("<?php // never run: the FastCGI stub answers\n"),
-		"text.txt":   []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 2300)), // about 100 KB
+		"small.txt":      []byte(strings.Repeat("x", 1024)),
+		"medium.bin":     pseudoRandom(100 << 10),
+		"hello.php":      []byte("<?php // never run: the FastCGI stub answers\n"),
+		"real/hello.php": []byte("<?php echo str_repeat('b', 1024);\n"),
+		"text.txt":       []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 2300)), // about 100 KB
 	}
 	for n, b := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(www, n)), 0o755); err != nil {
+			return nil, err
+		}
 		if err := os.WriteFile(filepath.Join(www, n), b, 0o644); err != nil {
 			return nil, err
 		}
@@ -220,6 +238,10 @@ func startEnv(exe string) (*env, error) {
 	}
 	payload := []byte(strings.Repeat("b", 1024))
 	e.backend = &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", bp), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			wsEcho(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Cache-Control", "max-age=60")
 		_, _ = w.Write(payload)
@@ -261,6 +283,17 @@ func startEnv(exe string) (*env, error) {
 		e.stop()
 		return nil, err
 	}
+	realBackend, realRoute := "", ""
+	if phpCGI != "" {
+		realBackend = fmt.Sprintf("    php_backend \"real-php\" {\n        command %q\n        processes 4\n    }\n", filepath.ToSlash(phpCGI))
+		realRoute = "        route ~ '^/real/.*\\.php' {\n            php \"real-php\"\n        }\n"
+	}
+	mport, err := freePort()
+	if err != nil {
+		e.stop()
+		return nil, err
+	}
+	e.metrics = fmt.Sprintf("http://127.0.0.1:%d/metrics", mport)
 	cfg := fmt.Sprintf(`lotus_config_version 1
 
 server {
@@ -275,10 +308,13 @@ server {
     control {
         socket %q
     }
+    metrics {
+        address "127.0.0.1:%d"
+    }
     php_backend "bench-php" {
         fastcgi_pass %q
     }
-    upstream "stub" {
+%s    upstream "stub" {
         backend "http://127.0.0.1:%d"
     }
     cache "c" {
@@ -296,7 +332,7 @@ server {
         route = "/ping" {
             return 200 "ok"
         }
-        route ~ '\.php(/|$)' {
+%s        route ~ '\.php(/|$)' {
             php "bench-php"
         }
         route "/proxy/" {
@@ -320,7 +356,7 @@ server {
         }
     }
 }
-`, port, tport, filepath.ToSlash(filepath.Join(dir, "control.sock")), fl.Addr().String(), bp, filepath.ToSlash(www),
+`, port, tport, filepath.ToSlash(filepath.Join(dir, "control.sock")), mport, fl.Addr().String(), realBackend, bp, filepath.ToSlash(www), realRoute,
 		secureHost, filepath.ToSlash(www), filepath.ToSlash(certPath), filepath.ToSlash(keyPath))
 	cfgPath := filepath.Join(dir, "bench.conf")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {

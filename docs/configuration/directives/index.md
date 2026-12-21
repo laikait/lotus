@@ -51,6 +51,9 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`allow`](allow.md) | If set, only clients in these networks may reach the admin; others get 403. | `admin`, `metrics` |
 | [`api_token`](api_token.md) | Cloudflare API token with Zone.DNS:Edit (and Zone:Read unless limited to one zone). | `dns` |
 | [`audit_log`](audit_log.md) | The security audit log: one JSON line for every failed sign-in, request refused by a password or address rule, refused PROXY protocol connection, and change made through the web admin, the control channel or a signal. | `server` |
+| [`auth_basic_paths`](auth_basic_paths.md) | The URL path prefixes that need a password, such as [ "/admin/", "/wp-login.php" ]. | `site` |
+| [`auth_basic_realm`](auth_basic_realm.md) | The name the browser's password dialog shows. | `site` |
+| [`auth_basic_users`](auth_basic_users.md) | A password file (htpasswd format: one `user:hash` per line; bcrypt `$2y$`, Apache `$apr1$` and `{SHA}` hashes) that protects the site, or the paths in auth_basic_paths, with HTTP Basic authentication. | `site` |
 | [`backend`](backend.md) | A server that requests are sent to: http://host:port, https://host:port or unix:/path. | `upstream` |
 | [`balance`](balance.md) | How requests are spread over the backends. | `upstream` |
 | [`bearer_token`](bearer_token.md) | If set, a request must carry `Authorization: Bearer TOKEN`. | `metrics` |
@@ -65,10 +68,12 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`client_allow_fingerprints`](client_allow_fingerprints.md) | Accept only these client certificates: the SHA-256 fingerprints (64 hex digits, colons allowed) of the DER certificate. | `site` |
 | [`client_allow_sans`](client_allow_sans.md) | Accept only client certificates that carry one of these subject alternative names: dns:NAME (a leading *. | `site` |
 | [`client_allow_subjects`](client_allow_subjects.md) | Accept only client certificates whose subject is one of these distinguished names, written as in SSL_CLIENT_S_DN (RFC 2253, for example "CN=alice,O=Acme"). | `site` |
-| [`client_auth`](client_auth.md) | Asks https clients for a certificate (mutual TLS). | `site` |
-| [`client_ca`](client_ca.md) | PEM files with the certificate authorities whose client certificates are accepted (needed when client_auth is optional or required). | `site` |
+| [`client_auth`](client_auth.md) | required: a browser or script must show a client certificate signed by one of the client_ca authorities before it can even reach the sign-in page. | `admin`, `site` |
+| [`client_ca`](client_ca.md) | PEM files with the authorities whose client certificates may reach the admin (with client_auth required). | `admin`, `site` |
 | [`client_crl`](client_crl.md) | Certificate revocation lists (PEM or DER files) of the client_ca authorities. | `site` |
 | [`client_ip`](client_ip.md) | True if the client IP is in one of the networks (with !~: if it is in none of them). | `match` |
+| [`client_ocsp`](client_ocsp.md) | Ask the OCSP responder named in the client certificate (its Authority Information Access) whether the certificate is revoked. | `site` |
+| [`client_refresh`](client_refresh.md) | A visitor's request with Cache-Control: no-cache, max-age=0 or Pragma: no-cache (a browser's hard refresh) makes LOTUS ask the backend again, but only when the stored copy is at least this old; a younger copy is served. | `route_cache` |
 | [`client_verify_depth`](client_verify_depth.md) | The most intermediate certificates allowed between a client certificate and a client_ca authority. | `site` |
 | [`command`](command.md) | Program for the exec provider. | `dns`, `php_backend` |
 | [`compression`](compression.md) | Compresses responses (Brotli, Zstandard, gzip) for clients that accept it. | `server`, `site` |
@@ -76,6 +81,7 @@ A directive that appears in several places (for example `compression`, `cache` o
 | [`control`](control.md) | Settings for the local control channel used by the lotus command. | `server` |
 | [`cookie`](cookie.md) | Tests a cookie. | `match` |
 | [`default_site`](default_site.md) | The site that answers requests whose host name matches no site: the name of a site, or none for no default site (such requests then get the 404 page). | `server` |
+| [`disk_max_entry_size`](disk_max_entry_size.md) | Largest response body that is kept on disk. | `cache` |
 | [`disk_max_size`](disk_max_size.md) | Most disk space the zone's files may use. | `cache` |
 | [`dns`](dns.md) | How LOTUS publishes the DNS record for a dns-01 validation. | `acme` |
 | [`dotfiles`](dotfiles.md) | Whether files and directories whose names start with a dot (such as .git or .env) can be served. | `site` |

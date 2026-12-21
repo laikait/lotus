@@ -3,7 +3,9 @@ package cache
 import (
 	"container/list"
 	"context"
+	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -63,6 +65,10 @@ type Entry struct {
 	pk      string
 	hash    string // the name of its file on the disk tier
 
+	// bigRec is set on a response too large for memory: it has no body here, its file is
+	// opened when it is sent. Such an entry is never put in memory.
+	bigRec *diskRec
+
 	fromDisk    bool        // read from a file
 	diskCounted atomic.Bool // its first answer has been counted as a disk hit
 }
@@ -102,6 +108,7 @@ type Store struct {
 	lru   *list.List                     // of *Entry, most recently used first
 
 	maxEntry  atomic.Int64
+	diskEntry atomic.Int64 // the largest body kept on disk (0: the same as maxEntry)
 	maxBytes  atomic.Int64 // the same as max, readable without the lock
 	capturing atomic.Int64 // bytes held by responses that are being stored
 	clock     atomic.Pointer[func() time.Time]
@@ -154,6 +161,18 @@ func (s *Store) Configure(max, maxEntry int64) {
 	s.max = max
 	s.evictLocked()
 	s.mu.Unlock()
+}
+
+// SetDiskMaxEntry sets the largest body the disk tier keeps (a reload). Bodies
+// above the memory limit up to this size live on disk only.
+func (s *Store) SetDiskMaxEntry(n int64) { s.diskEntry.Store(n) }
+
+// bodyLimit is the largest body the disk tier may hold.
+func (s *Store) bodyLimit() int64 {
+	if n, m := s.diskEntry.Load(), s.maxEntry.Load(); n > m {
+		return n
+	}
+	return s.maxEntry.Load()
 }
 
 // SetClock replaces the time source. Tests use it.
@@ -329,6 +348,10 @@ func (s *Store) find(k Key, req http.Header, now time.Time) (*Entry, State) {
 	if st == Miss {
 		return nil, Miss
 	}
+	if r.bodyLen > s.maxEntry.Load() {
+		// Too large for memory: it is read from its file as it is sent and never kept here.
+		return &Entry{bigRec: r, made: r.version(), stored: r.stored, fresh: r.fresh, until: r.until, fromDisk: true}, st
+	}
 	e := d.load(r)
 	if e == nil {
 		return nil, Miss
@@ -363,7 +386,7 @@ func (s *Store) PrepareDisk(dir string, max int64) (*PendingDisk, error) {
 	case cur != nil && cur.dir == filepath.Clean(dir):
 		return &PendingDisk{s: s, resize: true, max: max}, nil
 	}
-	nd, err := openDisk(dir, max, s.maxEntry.Load, s.now)
+	nd, err := openDisk(dir, max, s.maxEntry.Load, s.bodyLimit, s.now)
 	if err != nil {
 		return nil, err
 	}
@@ -626,10 +649,48 @@ func (f *flight) finish() {
 // send writes a stored response to the client. The first answer made from a file
 // counts as a disk hit.
 func (s *Store) send(w http.ResponseWriter, r *http.Request, e *Entry, label string) {
+	if e.bigRec != nil {
+		s.sendBig(w, r, e, label)
+		return
+	}
 	if e.fromDisk && e.diskCounted.CompareAndSwap(false, true) {
 		if d := s.disk.Load(); d != nil {
 			d.hits.Add(1)
 		}
 	}
 	serveEntry(w, r, e, s.now(), label)
+}
+
+// sendBig answers from the file of a large response. It says false, having
+// written nothing, when the file can't be used (it was removed or damaged): the
+// request is then handled as a miss.
+func (s *Store) sendBig(w http.ResponseWriter, r *http.Request, e *Entry, label string) bool {
+	d := s.disk.Load()
+	if d == nil {
+		return false
+	}
+	f, meta, body, err := d.openBody(e.bigRec)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			d.dropBad(e.bigRec, errors.Is(err, errBadFile))
+		}
+		return false
+	}
+	defer f.Close()
+	d.hits.Add(1)
+	big := &Entry{status: meta.Status, header: meta.Header, stored: meta.Stored, lastMod: meta.LastMod}
+	serveBody(w, r, big, body, s.now(), label)
+	return true
+}
+
+// dropMemory removes the copies of a response from memory: a new copy exists
+// that is kept on disk only, and the old one must not be served before it.
+func (s *Store) dropMemory(pk, variant, varyVal string, vary []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, old := range append([]*Entry(nil), s.paths[pk][variant]...) {
+		if old.varyVal == varyVal && strings.Join(old.vary, ",") == strings.Join(vary, ",") {
+			s.removeLocked(old)
+		}
+	}
 }

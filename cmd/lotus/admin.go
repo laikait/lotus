@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
@@ -107,12 +109,12 @@ func (a *app) openAdmin(cfg *model.Config, in *handoff.Inherited) (io.Closer, fu
 	ln = limitListener(ln, maxAdminConns)
 	secure := false
 	if ad.Certificate != "" {
-		cert, err := tls.LoadX509KeyPair(ad.Certificate, ad.CertificateKey)
+		tc, err := adminTLSConfig(ad)
 		if err != nil {
 			ln.Close()
-			return nil, nil, fmt.Errorf("admin certificate: %w", err)
+			return nil, nil, err
 		}
-		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}})
+		ln = tls.NewListener(ln, tc)
 		secure = true
 	}
 	users := admin.Users{Path: adminUsersPath(a.path, ad)}
@@ -447,4 +449,58 @@ func phpManager(home string) admin.PHPInstaller {
 		return &phpinstall.Installer{Home: home, InstallDir: phpinstall.DefaultInstallDir()}
 	}
 	return &phpinstall.LinuxManager{Home: home}
+}
+
+// adminTLSConfig is the admin listener's TLS configuration: its certificate, and with client_auth required the
+// check of client certificates against client_ca in the handshake (crypto/tls does it, for client authentication
+// only; tickets are off so that every connection shows its certificate).
+func adminTLSConfig(ad *model.Admin) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(ad.Certificate, ad.CertificateKey)
+	if err != nil {
+		return nil, fmt.Errorf("admin certificate: %w", err)
+	}
+	tc := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}}
+	if ad.ClientAuth == "required" {
+		pool, err := adminClientPool(ad.ClientCA)
+		if err != nil {
+			return nil, err
+		}
+		tc.ClientAuth, tc.ClientCAs, tc.SessionTicketsDisabled = tls.RequireAndVerifyClientCert, pool, true
+	}
+	return tc, nil
+}
+
+// adminClientPool reads the authorities of admin { client_ca }: only certificates that are CAs count, at least one is needed.
+func adminClientPool(files []string) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	n := 0
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("admin client_ca: %w", err)
+		}
+		for {
+			var block *pem.Block
+			block, data = pem.Decode(data)
+			if block == nil {
+				break
+			}
+			if block.Type != "CERTIFICATE" {
+				continue
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				return nil, fmt.Errorf("admin client_ca %s: %w", f, err)
+			}
+			if !cert.IsCA {
+				return nil, fmt.Errorf("admin client_ca %s: %q is not a certificate authority (basic constraints CA is false)", f, cert.Subject.CommonName)
+			}
+			pool.AddCert(cert)
+			n++
+		}
+	}
+	if n == 0 {
+		return nil, fmt.Errorf("admin client_ca: no certificate found in %v", files)
+	}
+	return pool, nil
 }

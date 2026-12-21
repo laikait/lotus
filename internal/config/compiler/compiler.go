@@ -291,8 +291,24 @@ func (c *compiler) server(cfg *model.Config, server *ast.Directive) {
 						ad.CertificateKey = str(arg(r, 0))
 					case "allow":
 						ad.Allow = prefixes(arg(r, 0))
+					case "client_auth":
+						if str(arg(r, 0)) == "required" {
+							ad.ClientAuth = "required"
+						}
+					case "client_ca":
+						for _, f := range strs(arg(r, 0)) {
+							ad.ClientCA = append(ad.ClientCA, c.path(f))
+						}
 					}
 				}
+			}
+			switch {
+			case ad.ClientAuth == "required" && len(ad.ClientCA) == 0:
+				c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, "admin has client_auth required but no client_ca", "list the authority file: client_ca [ \"/etc/lotus/admin-clients-ca.pem\" ]")
+			case ad.ClientAuth == "required" && ad.Certificate == "":
+				c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, "admin has client_auth required but no certificate (client certificates need TLS)", "add certificate and certificate_key")
+			case ad.ClientAuth == "" && len(ad.ClientCA) > 0:
+				c.diags.ErrorHint(d.Position(), diag.CodeInvalidValue, "admin has client_ca but client_auth is off", "add `client_auth required`, or remove client_ca")
 			}
 			cfg.Admin = ad
 		case "control":
@@ -591,7 +607,7 @@ func (c *compiler) compression(base *model.Compression, d *ast.Directive) *model
 
 func (c *compiler) cacheZone(d *ast.Directive) model.CacheZone {
 	z := model.CacheZone{Name: str(arg(d, 0)), MaxSize: model.DefaultCacheMaxSize, MaxEntrySize: model.DefaultCacheMaxEntrySize}
-	entrySet, diskSet := false, false
+	entrySet, diskSet, bigSet := false, false, false
 	for _, s := range body(d) {
 		if r, ok := s.(*ast.Directive); ok {
 			switch r.Name {
@@ -603,6 +619,8 @@ func (c *compiler) cacheZone(d *ast.Directive) model.CacheZone {
 				z.Path = c.path(str(arg(r, 0)))
 			case "disk_max_size":
 				z.DiskMaxSize, diskSet = size(arg(r, 0)), true
+			case "disk_max_entry_size":
+				z.DiskMaxEntry, bigSet = size(arg(r, 0)), true
 			}
 		}
 	}
@@ -630,6 +648,22 @@ func (c *compiler) cacheZone(d *ast.Directive) model.CacheZone {
 			fmt.Sprintf("cache %q: disk_max_size (%d bytes) is smaller than max_entry_size (%d bytes)", z.Name, z.DiskMaxSize, z.MaxEntrySize),
 			"no entry could ever be written; raise disk_max_size or lower max_entry_size")
 	}
+	if bigSet {
+		switch {
+		case z.Path == "":
+			c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+				fmt.Sprintf("cache %q: disk_max_entry_size needs path", z.Name),
+				"name the folder that holds the files, or remove disk_max_entry_size")
+		case z.DiskMaxEntry < z.MaxEntrySize:
+			c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+				fmt.Sprintf("cache %q: disk_max_entry_size (%d bytes) is smaller than max_entry_size (%d bytes)", z.Name, z.DiskMaxEntry, z.MaxEntrySize),
+				"it sets the largest body kept on disk, which can't be below the memory limit; raise it or remove it")
+		case z.DiskMaxEntry > z.DiskMaxSize:
+			c.diags.ErrorHint(d.Pos, diag.CodeInvalidValue,
+				fmt.Sprintf("cache %q: disk_max_entry_size (%d bytes) is larger than disk_max_size (%d bytes)", z.Name, z.DiskMaxEntry, z.DiskMaxSize),
+				"no such entry could ever be written; raise disk_max_size or lower disk_max_entry_size")
+		}
+	}
 	return z
 }
 
@@ -653,6 +687,8 @@ func (c *compiler) routeCache(d *ast.Directive) *model.RouteCache {
 			rc.StaleWhileRevalidate = model.Duration(dur(arg(r, 0)))
 		case "revalidate":
 			rc.Revalidate = model.Duration(dur(arg(r, 0)))
+		case "client_refresh":
+			rc.ClientRefresh = model.Duration(dur(arg(r, 0)))
 		case "lock_timeout":
 			rc.LockTimeout = model.Duration(dur(arg(r, 0)))
 		case "bypass_cookies":
@@ -798,6 +834,10 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 	c.hosts = append(c.hosts, claim{key: s.Name, owner: s.Name, idx: idx, pos: arg(d, 0).Position()})
 	sawListeners := false
 	var clientCAs, clientFPs, clientCRLs, clientSubjects, clientSANs []string
+	clientOCSP := ""
+	var authUsers, authRealm string
+	var authPaths []string
+	var authPos diag.Pos
 	clientDepth := -1
 	var clientAuthPos, clientFPPos, clientNamePos diag.Pos
 	var ht *model.HTAccess
@@ -864,6 +904,17 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 			for _, f := range strs(arg(r, 0)) {
 				clientCRLs = append(clientCRLs, c.path(f))
 			}
+		case "auth_basic_users":
+			authUsers = c.path(str(arg(r, 0)))
+			authPos = r.Position()
+		case "auth_basic_realm":
+			authRealm = str(arg(r, 0))
+			authPos = r.Position()
+		case "auth_basic_paths":
+			authPaths = strs(arg(r, 0))
+			authPos = r.Position()
+		case "client_ocsp":
+			clientOCSP = str(arg(r, 0))
 		case "client_verify_depth":
 			clientDepth = int(integer(arg(r, 0)))
 		case "client_allow_fingerprints":
@@ -903,13 +954,17 @@ func (c *compiler) site(cfg *model.Config, d *ast.Directive) model.Site {
 			s.Listeners = append(s.Listeners, l.Name)
 		}
 	}
+	c.basicAuth(&s, authUsers, authRealm, authPaths, authPos)
 	if s.ClientAuth != nil {
 		s.ClientAuth.CRLFiles = clientCRLs
+		if clientOCSP != "off" {
+			s.ClientAuth.OCSP = clientOCSP
+		}
 		c.finishClientAuth(cfg, &s, clientCAs, clientFPs, clientDepth, clientAuthPos, clientFPPos)
 		c.clientNames(&s, clientSubjects, clientSANs, clientNamePos)
-	} else if len(clientCAs) > 0 || len(clientFPs) > 0 || len(clientCRLs) > 0 || len(clientSubjects) > 0 || len(clientSANs) > 0 || clientDepth >= 0 {
+	} else if len(clientCAs) > 0 || len(clientFPs) > 0 || len(clientCRLs) > 0 || clientOCSP != "" || len(clientSubjects) > 0 || len(clientSANs) > 0 || clientDepth >= 0 {
 		c.diags.ErrorHint(arg(d, 0).Position(), diag.CodeInvalidValue,
-			fmt.Sprintf("site %q sets client_ca, client_crl, client_verify_depth or a client_allow_ list but client_auth is off", s.Name),
+			fmt.Sprintf("site %q sets client_ca, client_crl, client_ocsp, client_verify_depth or a client_allow_ list but client_auth is off", s.Name),
 			"add `client_auth required` (or `optional`), or remove those lines")
 	}
 	if s.TLS == "" {
@@ -1360,11 +1415,35 @@ func (c *compiler) finishClientAuth(cfg *model.Config, s *model.Site, cas, fps [
 				c.diags.ErrorHint(pos, diag.CodeInvalidValue,
 					fmt.Sprintf("site %q has client_auth %s but is attached to the plain-HTTP listener %q", s.Name, ca.Mode, ln),
 					"a site that asks for client certificates must be on https listeners only: list them with `listeners [ ... ]`")
-			} else if l.HTTP3 {
-				c.diags.ErrorHint(pos, diag.CodeInvalidValue,
-					fmt.Sprintf("site %q has client_auth %s but is attached to listener %q, which serves HTTP/3", s.Name, ca.Mode, ln),
-					"HTTP/3 does not check client certificates yet: attach the site to an https listener without `http3 true`")
 			}
 		}
 	}
+}
+
+// basicAuth compiles a site's auth_basic_* directives.
+func (c *compiler) basicAuth(s *model.Site, users, realm string, paths []string, pos diag.Pos) {
+	if users == "" {
+		if realm != "" || len(paths) > 0 {
+			c.diags.ErrorHint(pos, diag.CodeInvalidValue,
+				fmt.Sprintf("site %q sets auth_basic_realm or auth_basic_paths but not auth_basic_users", s.Name),
+				"add `auth_basic_users \"/etc/lotus/htpasswd\"`, or remove those lines")
+		}
+		return
+	}
+	ba := &model.BasicAuth{UsersFile: users, Realm: realm}
+	if ba.Realm == "" {
+		ba.Realm = "Restricted"
+	}
+	if strings.ContainsAny(ba.Realm, "\r\n\x00") {
+		c.diags.ErrorHint(pos, diag.CodeInvalidValue, fmt.Sprintf("site %q: auth_basic_realm has a control character", s.Name), "use plain text")
+	}
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "/") {
+			c.diags.ErrorHint(pos, diag.CodeInvalidValue,
+				fmt.Sprintf("site %q: auth_basic_paths entry %q does not start with /", s.Name, p), "give URL paths such as \"/admin/\"")
+			continue
+		}
+		ba.Paths = append(ba.Paths, p)
+	}
+	s.BasicAuth = ba
 }

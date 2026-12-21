@@ -107,6 +107,11 @@ type Server struct {
 
 	// handingOver is set by ShutdownAfterHandover: every answer closes its connection.
 	handingOver atomic.Bool
+	// upgraded counts the connections that were switched to another protocol (WebSocket) and are being relayed: the
+	// old process of a binary upgrade waits for them (upgradeWait) before it exits.
+	upgraded atomic.Int64
+	// upgradeWait is how long ShutdownAfterHandover waits for them; 0 means upgradeWaitDefault.
+	upgradeWait time.Duration
 	// closing (guarded by reloadMu) is set when a shutdown begins (BeginShutdown): no reload changes the listeners after the
 	// shutdown has taken its list of them.
 	closing bool
@@ -382,14 +387,15 @@ func contains(list []string, s string) bool {
 
 func (s *Server) newSite(g *generation, site *model.Site) (*siteRuntime, error) {
 	rt := &siteRuntime{
-		audit:   s.audit,
-		site:    site,
-		headers: site.SecurityHeaders,
-		maxBody: site.Limits.MaxRequestBody,
-		php:     g.php,
-		phpSite: site.UsesPHP(),
-		tlsAuto: site.TLS == model.TLSAutomatic,
-		stats:   s.siteStatsFor(site.Name),
+		audit:    s.audit,
+		upgraded: &s.upgraded,
+		site:     site,
+		headers:  site.SecurityHeaders,
+		maxBody:  site.Limits.MaxRequestBody,
+		php:      g.php,
+		phpSite:  site.UsesPHP(),
+		tlsAuto:  site.TLS == model.TLSAutomatic,
+		stats:    s.siteStatsFor(site.Name),
 
 		upstreams: g.upstream,
 		caches:    g.caches,
@@ -480,6 +486,13 @@ func (s *Server) newSite(g *generation, site *model.Site) (*siteRuntime, error) 
 		rt.ht.audit, rt.ht.site = s.audit, site.Name
 	}
 
+	if site.BasicAuth != nil {
+		a, err := newSiteAuth(site.BasicAuth, site.Name, s.audit, siteLog.Error)
+		if err != nil {
+			return nil, fmt.Errorf("site %q: %w", site.Name, err)
+		}
+		rt.basicAuth = a
+	}
 	if site.ClientAuth != nil {
 		p, err := newClientAuthPolicy(site.ClientAuth)
 		if err != nil {
@@ -718,8 +731,32 @@ func (s *Server) ShutdownAfterHandover(ctx context.Context) error {
 		case <-ctx.Done():
 		}
 	}
+	// WebSockets and other upgraded connections are not requests net/http waits for. They end when their client or
+	// their backend closes them; wait for that for a long while (the new process serves everything new), then go.
+	wait := s.upgradeWait
+	if wait <= 0 {
+		wait = upgradeWaitDefault
+	}
+	if n := s.upgraded.Load(); n > 0 {
+		s.log.Info("binary upgrade: waiting for upgraded connections (WebSocket) to end", "open", n, "at_most", wait.String())
+		deadline := time.NewTimer(wait)
+		defer deadline.Stop()
+	waitUpgraded:
+		for s.upgraded.Load() > 0 {
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-deadline.C:
+				s.log.Warn("binary upgrade: upgraded connections still open, closing them", "open", s.upgraded.Load())
+				break waitUpgraded
+			}
+		}
+	}
 	return s.Shutdown(ctx)
 }
+
+// upgradeWaitDefault is how long the old process of a binary upgrade waits for WebSockets (they are not cut by the
+// 30-second limit of the normal shutdown). A stop or a kill (systemd's TimeoutStopSec) still ends it sooner.
+const upgradeWaitDefault = 10 * time.Minute
 
 // Shutdown stops accepting connections, lets running requests finish until ctx
 // ends, then closes everything. It is safe to call more than once.

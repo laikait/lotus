@@ -34,7 +34,7 @@ When more than one of `client_allow_fingerprints`, `client_allow_subjects` and `
 
 The directives belong to the site and are not for tenants to set (`TenantForbidden`). `lotus config validate` refuses
 a site that sets `client_auth` without `client_ca`, one with `client_ca`/depth/fingerprints but no `client_auth`, a
-bad fingerprint, `tls off`, and a site attached to a plain-HTTP listener or to a listener with `http3 true`.
+bad fingerprint, `tls off` and a site attached to a plain-HTTP listener.
 
 ## What is checked, and when
 
@@ -128,10 +128,20 @@ the file (atomically), then `lotus reload`. A failed reload (a list that can not
 
 ## Limits (version 1)
 
-- **HTTP/3 is not supported for these sites:** a site with `client_auth` can not be attached to a listener with
-  `http3 true` (the configuration is refused), and a request that arrives over HTTP/3 anyway (a QUIC connection
-  that outlived a reload) is answered 421.
-- **Revocation is by list only (`client_crl`, since 2026-12-21), no OCSP.** Lists are read at start and on reload,
+- **HTTP/3 (since 2026-12-21) uses the same checks as TCP:** the QUIC handshake asks for the certificate and runs the same
+  `verify`, and every request is checked again against the current policy, so the rules above (421 for a Host that
+  names another site than the handshake, a reload applying to open connections) hold. Session tickets are off and 0-RTT
+  is never accepted. Not run: a browser over HTTP/3, a QUIC client that sends its certificate late.
+- **OCSP (`client_ocsp soft|hard`, since 2026-12-21)** asks the responder in the leaf's Authority Information Access
+  (first `http://` or `https://` address) about the leaf, signed answer checked against the issuer (or a responder
+  certificate the issuer signed). Answers are reused until `nextUpdate` (at most 1 hour, 10 minutes without one); a
+  failure is remembered 30 seconds; at most 8 requests at once, 3 seconds each, no redirects, 1 MiB reply, one request
+  per certificate at a time. `soft` refuses only a certificate reported revoked (reason `revoked`) and lets one in when
+  no answer can be had; `hard` also refuses it (`ocsp_unavailable`). It works together with `client_crl`. Limits: no
+  stapled answers from the client, no nonce, only the leaf is checked (not intermediates), the responder address
+  comes from the certificate and may be an internal one with a private authority, a handshake waits up to 3 seconds
+  for a first answer, pinned certificates are not checked, no proxy support for the request.
+- **Revocation by list (`client_crl`, since 2026-12-21).** Lists are read at start and on reload,
   not fetched: replace the file and run `lotus reload` when the authority publishes a new one, and before the old
   one's `nextUpdate`. Delta lists and indirect lists (signed by someone other than the issuer) are not supported.
   A certificate listed in `client_ca` that is not an authority (pinned) is not checked against a list; remove it

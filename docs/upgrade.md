@@ -33,7 +33,7 @@ The new program first checks the configuration; if it refuses it, or fails to st
 
 ## FreeBSD and macOS
 
-Replace the program, then `service lotus restart` (FreeBSD) or stop and start it by hand (macOS). `lotus upgrade` is refused under the FreeBSD rc.d service for now (its `daemon -r` would start a second copy).
+Replace the program, then `service lotus restart` (FreeBSD) or stop and start it by hand (macOS). `lotus upgrade` works under the FreeBSD rc.d service from the script that LOTUS 2026-12-21 or later generates (it runs `lotus supervise`); install it with `lotus service install --force`. An older script (`daemon -r`) refuses it. Not run on a real FreeBSD host.
 
 ## After
 

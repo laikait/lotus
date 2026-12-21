@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"strings"
 	"time"
 
 	"github.com/laikait/lotus/internal/config/model"
@@ -82,6 +83,11 @@ func (rt *siteRuntime) serveProxy(final, out http.ResponseWriter, r *http.Reques
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
+	}
+	if rt.upgraded != nil && isUpgradeRequest(r) {
+		// A WebSocket: ServeHTTP below returns when the relayed connection ends. A binary upgrade waits for it.
+		rt.upgraded.Add(1)
+		defer rt.upgraded.Add(-1)
 	}
 	rp := &httputil.ReverseProxy{
 		Transport: up,
@@ -181,4 +187,19 @@ func (s *Server) UpstreamStatus() map[string][]proxy.BackendStatus {
 		out[name] = u.Status()
 	}
 	return out
+}
+
+// isUpgradeRequest says whether the request asks to switch protocols (Connection: upgrade with an Upgrade header).
+func isUpgradeRequest(r *http.Request) bool {
+	if r.Header.Get("Upgrade") == "" {
+		return false
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, tok := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
 }

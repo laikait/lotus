@@ -237,6 +237,7 @@ func (a *app) CacheStatus(zone string) ([]control.CacheZone, *control.Error) {
 			Zone: i.Zone, Entries: i.Entries, Bytes: i.Bytes, MaxBytes: i.MaxBytes, MaxEntrySize: i.MaxEntrySize,
 			Hits: i.Hits, Misses: i.Misses, Stale: i.Stale, Bypass: i.Bypass,
 			Stored: i.Stored, Evictions: i.Evicted, Purged: i.Purged,
+			Revalidated: i.Revalidated, Updating: i.Updating, Refreshes: i.Refreshes, RefreshesSkipped: i.RefreshesSkipped,
 			DiskOn: i.Disk.On, DiskEntries: i.Disk.Entries, DiskBytes: i.Disk.Bytes, DiskMaxBytes: i.Disk.Max,
 			DiskScanning: i.Disk.Scanning, DiskHits: i.Disk.Hits, DiskWrites: i.Disk.Writes,
 			DiskDropped: i.Disk.Dropped, DiskErrors: i.Disk.Errors, DiskCorrupt: i.Disk.Corrupt,

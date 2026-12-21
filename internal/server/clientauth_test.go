@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +107,12 @@ type mtlsFixture struct {
 
 func newMTLS(t *testing.T, build func(f *mtlsFixture) []model.Site) *mtlsFixture {
 	t.Helper()
+	return newMTLSOn(t, false, build)
+}
+
+// newMTLSOn is newMTLS with the option of HTTP/3 on the https listener.
+func newMTLSOn(t *testing.T, http3 bool, build func(f *mtlsFixture) []model.Site) *mtlsFixture {
+	t.Helper()
 	dir := t.TempDir()
 	f := &mtlsFixture{sites: map[string]certFiles{}}
 	f.root = newTestCA(t, dir, "root", nil)
@@ -117,7 +122,7 @@ func newMTLS(t *testing.T, build func(f *mtlsFixture) []model.Site) *mtlsFixture
 		f.srvCA = append(f.srvCA, f.sites[n])
 	}
 	f.cfg = baseConfig()
-	f.cfg.Listeners = []model.Listener{{Name: "https", Address: "127.0.0.1:0", HTTPS: true}}
+	f.cfg.Listeners = []model.Listener{{Name: "https", Address: "127.0.0.1:0", HTTPS: true, HTTP3: http3}}
 	f.cfg.Sites = build(f)
 	f.audit = filepath.Join(dir, "audit.jsonl")
 	f.cfg.AuditLog = f.audit
@@ -697,18 +702,6 @@ func TestSecurityMTLSPinnedCertificateIsNoAuthority(t *testing.T) {
 	}
 	if _, err := p.verify(&tls.ConnectionState{PeerCertificates: []*x509.Certificate{pinnedCert}}, now.Add(2*time.Hour)); err == nil {
 		t.Errorf("an expired pinned certificate was accepted")
-	}
-}
-
-// A request that arrives over HTTP/3 (a QUIC connection that outlived a reload) is never admitted to a protected site.
-func TestSecurityMTLSRefusesHTTP3Requests(t *testing.T) {
-	h := &listenerHandler{srv: &Server{}, listener: "l"}
-	site := &siteRuntime{site: &model.Site{Name: "s"}, stats: &siteStats{}, clientAuth: &clientAuthPolicy{mode: model.ClientAuthOptional}}
-	r := httptest.NewRequest(http.MethodGet, "https://s.test/", nil)
-	r.TLS, r.ProtoMajor = &tls.ConnectionState{}, 3
-	w := httptest.NewRecorder()
-	if _, ok := h.admitClientAuth(w, r, site, site, netip.Addr{}); ok || w.Code != http.StatusMisdirectedRequest {
-		t.Errorf("admitted=%v status=%d", ok, w.Code)
 	}
 }
 

@@ -300,6 +300,12 @@ func (s *Server) WriteMetrics(w *metrics.Writer) {
 	w.Gauge("go_memstats_heap_inuse_bytes", "Bytes in in-use heap spans.", float64(m.HeapInuse))
 	w.Gauge("go_memstats_sys_bytes", "Bytes obtained from the system.", float64(m.Sys))
 	w.Counter("go_gc_cycles_total", "Completed garbage collection cycles.", float64(m.NumGC))
+	w.Counter("go_gc_pause_seconds_total", "Time all goroutines were stopped by garbage collection, in total.", float64(m.PauseTotalNs)/1e9)
+	var longest uint64
+	for i := uint32(0); i < min(m.NumGC, uint32(len(m.PauseNs))); i++ { // the last 256 pauses
+		longest = max(longest, m.PauseNs[i])
+	}
+	w.Gauge("go_gc_pause_max_seconds", "The longest of the last 256 garbage collection pauses.", float64(longest)/1e9)
 	writeProcessMetrics(w, readProcess())
 }
 

@@ -2,13 +2,47 @@
 
 <!-- Generated from the directive registry by `make docs`. Do not edit by hand. -->
 
+## In `admin`
+
 ```text
 client_auth <mode>
 ```
 
 | | |
 |---|---|
-| **Contexts** | `site` |
+| **Arguments** | `mode`: one of off|required |
+| **How often** | at most once |
+| **Default** | off |
+| **Request-time placeholders** | no |
+| **Who can set it** | anyone who can edit the file |
+| **Since** | LOTUS 0.1, config language 1 |
+
+### Description
+
+required: a browser or script must show a client certificate signed by one of the client_ca authorities before it can even reach the sign-in page. The password is still asked for (two separate checks). Needs certificate and client_ca.
+
+### Security
+
+A client without a valid certificate is refused in the TLS handshake. Certificates are checked against client_ca only (no revocation lists: remove the authority or rotate it, then restart). Changing it needs a restart.
+
+### Example
+
+```text
+address "0.0.0.0:7443"
+certificate "/etc/lotus/admin.pem"
+certificate_key "/etc/lotus/admin.key"
+client_ca [ "/etc/lotus/admin-clients-ca.pem" ]
+client_auth required
+```
+
+## In `site`
+
+```text
+client_auth <mode>
+```
+
+| | |
+|---|---|
 | **Arguments** | `mode`: one of off|optional|required |
 | **How often** | at most once |
 | **Default** | off |

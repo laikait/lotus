@@ -2,13 +2,47 @@
 
 <!-- Generated from the directive registry by `make docs`. Do not edit by hand. -->
 
+## In `admin`
+
 ```text
 client_ca <paths>
 ```
 
 | | |
 |---|---|
-| **Contexts** | `site` |
+| **Arguments** | `paths`: list of string |
+| **How often** | at most once |
+| **Default** | none |
+| **Request-time placeholders** | no |
+| **Who can set it** | administrators only: refused in files a site includes for its tenant |
+| **Since** | LOTUS 0.1, config language 1 |
+
+### Description
+
+PEM files with the authorities whose client certificates may reach the admin (with client_auth required). Only these are trusted, not the system's authorities.
+
+### Security
+
+Use an authority made only for this: anyone it signs a client certificate for can reach the sign-in page.
+
+### Example
+
+```text
+address "0.0.0.0:7443"
+certificate "/etc/lotus/admin.pem"
+certificate_key "/etc/lotus/admin.key"
+client_ca [ "/etc/lotus/admin-clients-ca.pem" ]
+client_auth required
+```
+
+## In `site`
+
+```text
+client_ca <paths>
+```
+
+| | |
+|---|---|
 | **Arguments** | `paths`: list of string |
 | **How often** | at most once |
 | **Default** | none |

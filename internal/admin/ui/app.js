@@ -661,6 +661,19 @@
       fillRows("cache-rows", (zones || []).map(function (z) {
         return [z.zone, z.entries, bytes(z.bytes) + " of " + bytes(z.max_bytes), z.hits, z.misses, z.stale, z.evictions, z.purged];
       }), 8, "Nothing is running yet. Add a zone above.");
+      var extra = (zones || []).filter(function (z) {
+        return z.disk_on || z.revalidated || z.updating || z.refreshes || z.refreshes_skipped;
+      });
+      $("cache-more").hidden = !extra.length;
+      fillRows("cache-more-rows", extra.map(function (z) {
+        var dash = function (v) { return v || 0; };
+        return [z.zone,
+          z.disk_on ? dash(z.disk_entries) + (z.disk_scanning ? " (scanning)" : "") : "-",
+          z.disk_on ? bytes(z.disk_bytes || 0) + " of " + bytes(z.disk_max_bytes || 0) : "-",
+          z.disk_on ? dash(z.disk_hits) : "-", z.disk_on ? dash(z.disk_writes) : "-",
+          z.disk_on ? dash(z.disk_dropped) : "-", z.disk_on ? dash(z.disk_errors) : "-", z.disk_on ? dash(z.disk_corrupt) : "-",
+          dash(z.revalidated), dash(z.updating), dash(z.refreshes), dash(z.refreshes_skipped)];
+      }), 12, "");
       var sel = $("p-zone");
       sel.replaceChildren();
       (zones || []).forEach(function (z) { var o = el("option", z.zone); o.value = z.zone; sel.appendChild(o); });

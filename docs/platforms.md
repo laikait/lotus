@@ -32,7 +32,7 @@
 ## Not tested
 
 - FreeBSD: the program, the rc.d script and the installation steps have never run on a FreeBSD host.
-- macOS: nothing beyond the Go tests in CI; there is no service support.
+- macOS: nothing beyond the Go tests in CI. A launchd plist (`lotus service install`) and an installer-package script exist (2026-12-21) but have never run on a Mac; no signing or notarization.
 - Linux: the packages under real systemd (including `lotus upgrade` handing the main process over to the new pid), `dnf` installs of PHP, a non-root service run of the PHP installer.
 - Windows: the installer wizard and an upgrade over an older install have been run by the owner only; the service restart button has been tried by the owner only.
 

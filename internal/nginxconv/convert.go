@@ -138,7 +138,8 @@ type phpBackend struct {
 
 type cacheZone struct {
 	name    string
-	maxSize string
+	path    string // the folder Nginx keeps the files in
+	maxSize string // Nginx's max_size: the room for the files
 }
 
 type limitZone struct {
@@ -406,7 +407,7 @@ func (c *conv) contextDirective(o *out, sc *scope, n *Node, where string) {
 		"fastcgi_cache_key", "fastcgi_cache_bypass", "fastcgi_no_cache", "fastcgi_read_timeout", "fastcgi_connect_timeout",
 		"proxy_cache_revalidate", "fastcgi_cache_revalidate", "proxy_cache_background_update", "fastcgi_cache_background_update",
 		"proxy_pass", "fastcgi_pass", "ssl_certificate", "ssl_certificate_key", "server_name", "listen", "return", "rewrite",
-		"ssl_verify_client", "ssl_client_certificate", "ssl_crl", "ssl_verify_depth":
+		"ssl_verify_client", "ssl_client_certificate", "ssl_crl", "ssl_verify_depth", "ssl_ocsp", "ssl_ocsp_responder", "ssl_ocsp_cache":
 		// inherited: reported where it takes effect
 	default:
 		c.generic(o, n)
@@ -722,10 +723,13 @@ func (c *conv) backendURL(u *upstream, b backend) string {
 var keysZoneRe = regexp.MustCompile(`^([A-Za-z0-9_.-]+):(\d+[kKmMgG]?)$`)
 
 func (c *conv) cachePath(n *Node) {
-	var name, max string
-	for _, a := range n.Args {
+	var name, max, dir string
+	for i, a := range n.Args {
 		k, v, ok := strings.Cut(a, "=")
 		if !ok {
+			if i == 0 {
+				dir = a
+			}
 			continue
 		}
 		switch k {
@@ -747,9 +751,30 @@ func (c *conv) cachePath(n *Node) {
 		return
 	}
 	z := &cacheZone{name: name, maxSize: max}
+	switch {
+	case dir == "" || strings.ContainsAny(dir, "$ \t") || !strings.HasPrefix(dir, "/"):
+		c.flag(nil, n, Approximated, "the cache folder is not a plain absolute path, so the zone is memory only (default size); give it path and disk_max_size by hand")
+		z.maxSize = ""
+	default:
+		for _, o := range c.caches {
+			if o.path == dir {
+				c.flag(nil, n, Approximated, "another zone already uses this folder and a LOTUS folder belongs to one zone, so this zone is memory only; give it a folder of its own")
+				z.maxSize = ""
+				c.cmap[name] = z
+				c.caches = append(c.caches, z)
+				return
+			}
+		}
+		z.path = dir
+		if z.maxSize == "" {
+			z.maxSize = "10gib"
+			c.flag(nil, n, Approximated, "Nginx has no limit without max_size; the zone's disk_max_size is 10gib. The folder must exist, belong to the LOTUS account and be mode 700; levels and inactive are not used. Only responses that state their length are kept above max_entry_size (disk_max_entry_size is set to the whole budget)")
+		} else {
+			c.flag(nil, n, Approximated, "the zone keeps its files in this folder with max_size as disk_max_size. The folder must exist, belong to the LOTUS account and be mode 700; levels and inactive are not used. Responses are kept in memory too (64mib by default); bodies above max_entry_size stay on disk only (disk_max_entry_size is set to the whole budget) and only when they state their length")
+		}
+	}
 	c.cmap[name] = z
 	c.caches = append(c.caches, z)
-	c.flag(nil, n, Approximated, "LOTUS keeps cached responses in memory (there is no disk cache yet), so max_size is a memory budget")
 }
 
 var rateRe = regexp.MustCompile(`^(\d+)r/([sm])$`)
@@ -855,13 +880,22 @@ func (c *conv) render() string {
 		o.blank()
 	}
 	for _, z := range c.caches {
-		if z.maxSize == "" {
-			o.line("cache %s", quote(z.name))
+		if z.path == "" {
+			if z.maxSize == "" {
+				o.line("cache %s", quote(z.name))
+				o.blank()
+				continue
+			}
+			o.open("cache %s", quote(z.name))
+			o.line("max_size %s", z.maxSize)
+			o.close()
 			o.blank()
 			continue
 		}
 		o.open("cache %s", quote(z.name))
-		o.line("max_size %s", z.maxSize)
+		o.line("path %s", quote(z.path))
+		o.line("disk_max_size %s", z.maxSize)
+		o.line("disk_max_entry_size %s", z.maxSize)
 		o.close()
 		o.blank()
 	}

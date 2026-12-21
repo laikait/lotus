@@ -158,6 +158,12 @@ type CacheZone struct {
 	Evictions    uint64 `json:"evictions"`
 	Purged       uint64 `json:"purged"`
 
+	// Revalidation and stale-while-revalidate (zero while neither is used).
+	Revalidated      uint64 `json:"revalidated,omitempty"`
+	Updating         uint64 `json:"updating,omitempty"`
+	Refreshes        uint64 `json:"refreshes,omitempty"`
+	RefreshesSkipped uint64 `json:"refreshes_skipped,omitempty"`
+
 	// The disk tier (zero when the zone has no folder).
 	DiskOn       bool   `json:"disk_on,omitempty"`
 	DiskEntries  int    `json:"disk_entries,omitempty"`

@@ -228,3 +228,24 @@ Require valid-user          # or: Require user alice bob
 - A `.htaccess` that is a symlink leading outside the document root, or refused by
   the `symlinks` policy, is not read.
 - The parser, compiler and evaluator are fuzzed (`FuzzHtaccess`).
+
+
+## Password protection without .htaccess (2026-12-21)
+
+A site can ask for a user name and password (HTTP Basic) from the configuration itself, with no `.htaccess` file and no `htaccess on`:
+
+```
+site "example.com" {
+    auth_basic_users "/etc/lotus/htpasswd"        # htpasswd format; make entries with `htpasswd -B`
+    auth_basic_realm "Staff only"                  # optional, default "Restricted"
+    auth_basic_paths [ "/admin/", "/wp-login.php" ]  # optional, default the whole site
+}
+```
+
+- The file is read when the configuration loads: a missing or unreadable file stops the start or fails the reload, so a protected site never comes up open. It is read again, within 2 seconds, when it changes; if it disappears or can't be read later, the last good copy keeps serving.
+- Hashes: bcrypt (cost up to 12), Apache `$apr1$` and `{SHA}`; the same code as `AuthUserFile`.
+- The check runs before routing, caching, PHP and the proxy, so a cached page is not served without the password, and error pages (404, 403) of a protected path also need it. `/.well-known/acme-challenge/` is always open.
+- Paths are compared after `//`, `/./` and `/../` are resolved (the raw and the resolved path both count), without regard to case, on a segment boundary (`/admin` covers `/admin/x`, not `/administrator`).
+- 10 wrong passwords from one address (IPv6: one /64) within 5 minutes lock it out for 5 minutes (429 with `Retry-After`, the password is not even checked); at most 4 password checks run at once; an unknown user costs the same time as a wrong password. Failures and lock-outs go to the audit log (`http.basic_auth_failed`, `http.basic_auth_lockout`; the name tried is never written).
+- Limits: it protects URL paths, not files. An application that serves the same page under another path (a front controller reached as `/index.php/admin/`, a second site name for the same folder) is not covered by `auth_basic_paths`: protect the whole site then. The `Authorization` header is passed on to PHP and to proxied backends. A route-level or per-method rule, the `htpasswd` file being outside the site's folder only by convention (it is not checked), `satisfy any` with `match client_ip`, and users and roles beyond one password file are not built. On Windows the case-insensitive file system also answers to 8.3 short names, which are not matched by a path prefix.
+- The Nginx converter maps a server-level `auth_basic` and `auth_basic_user_file` (absolute path) to these directives; inside a location it stays unsupported.

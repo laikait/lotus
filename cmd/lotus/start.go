@@ -376,6 +376,9 @@ wait:
 	if !graceful {
 		timeout = time.Millisecond // close the connections that are left almost at once
 	}
+	if !upgraded {
+		superviseBye() // a supervisor (lotus supervise) must not start the server again
+	}
 	srv.BeginShutdown() // a reload in progress finishes first, before the deadline starts (the sites keep serving)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()

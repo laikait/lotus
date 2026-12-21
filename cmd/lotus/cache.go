@@ -96,6 +96,21 @@ func writeCacheStatus(w io.Writer, zones []control.CacheZone, asJSON bool) {
 			z.Zone, z.Entries, humanBytes(z.Bytes), humanBytes(z.MaxBytes), rate, z.Hits, z.Misses, z.Stale, z.Bypass, z.Evictions)
 	}
 	tw.Flush()
+	var refreshing []control.CacheZone
+	for _, z := range zones {
+		if z.Revalidated+z.Updating+z.Refreshes+z.RefreshesSkipped > 0 {
+			refreshing = append(refreshing, z)
+		}
+	}
+	if len(refreshing) > 0 {
+		fmt.Fprintln(w)
+		tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ZONE\tREVALIDATED (304)\tSERVED WHILE UPDATING\tBACKGROUND REFRESHES\tREFRESHES SKIPPED")
+		for _, z := range refreshing {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\n", z.Zone, z.Revalidated, z.Updating, z.Refreshes, z.RefreshesSkipped)
+		}
+		tw.Flush()
+	}
 	var disk []control.CacheZone
 	for _, z := range zones {
 		if z.DiskOn {

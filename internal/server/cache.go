@@ -43,6 +43,7 @@ func cacheOptions(rc *model.RouteCache) cache.Options {
 		StaleIfError:         time.Duration(rc.StaleIfError),
 		StaleWhileRevalidate: time.Duration(rc.StaleWhileRevalidate),
 		Revalidate:           time.Duration(rc.Revalidate),
+		ClientRefresh:        time.Duration(rc.ClientRefresh),
 		LockTimeout:          time.Duration(rc.LockTimeout),
 	}
 	switch rc.Cookies {
@@ -117,6 +118,7 @@ func (s *Server) planCache(z model.CacheZone) (*cachePlan, error) {
 	s.cacheMu.Unlock()
 	if !ok {
 		st = cache.New(z.MaxSize, z.MaxEntrySize)
+		st.SetDiskMaxEntry(z.DiskMaxEntry) // a new store is not published yet
 	}
 	pd, err := st.PrepareDisk(z.Path, z.DiskMaxSize)
 	if err != nil {
@@ -136,7 +138,8 @@ func (s *Server) syncCaches(g *generation) {
 	}
 	for _, z := range g.cfg.Caches {
 		if st, ok := s.caches[z.Name]; ok {
-			st.Configure(z.MaxSize, z.MaxEntrySize) // before a new folder is scanned
+			st.Configure(z.MaxSize, z.MaxEntrySize)
+			st.SetDiskMaxEntry(z.DiskMaxEntry) // before a new folder is scanned
 		}
 	}
 	for _, p := range g.cachePlans {
@@ -155,6 +158,7 @@ func (s *Server) syncCaches(g *generation) {
 		want[z.Name] = true
 		if st, ok := s.caches[z.Name]; ok {
 			st.Configure(z.MaxSize, z.MaxEntrySize)
+			st.SetDiskMaxEntry(z.DiskMaxEntry)
 		}
 	}
 	for name, st := range s.caches {

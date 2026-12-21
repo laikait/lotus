@@ -47,7 +47,7 @@ func lotusEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		switch strings.SplitN(kv, "=", 2)[0] {
-		case "INVOCATION_ID", "NOTIFY_SOCKET", "LOTUS_SUPERVISOR", "LOTUS_CONTROL":
+		case "INVOCATION_ID", "NOTIFY_SOCKET", "LOTUS_SUPERVISOR", "LOTUS_SUPERVISOR_SOCK", "LOTUS_CONTROL":
 			continue
 		}
 		env = append(env, kv)
@@ -55,7 +55,10 @@ func lotusEnv() []string {
 	return append(env, envActAsLotus+"=1")
 }
 
-func startUpgradable(t *testing.T) *upServer {
+func startUpgradable(t *testing.T) *upServer { return startUpgradableWith(t, false) }
+
+// startUpgradableWith starts the server directly, or under `lotus supervise` (s.cmd is then the supervisor).
+func startUpgradableWith(t *testing.T, supervised bool) *upServer {
 	t.Helper()
 	port, mport := freePort(t), freePort(t)
 	dir := socketDir(t)
@@ -79,6 +82,9 @@ func startUpgradable(t *testing.T) *upServer {
 	}
 	defer logFile.Close()
 	cmd := exec.Command(self, "start", "-config", cfgPath)
+	if supervised {
+		cmd = exec.Command(self, "supervise", "--", self, "start", "-config", cfgPath)
+	}
 	cmd.Env = lotusEnv()
 	// A file, not a pipe: the new process inherits it and would keep a pipe (and Wait) open after the old one exits.
 	cmd.Stdout, cmd.Stderr = logFile, logFile
@@ -615,5 +621,79 @@ func TestUpgradePreflightLeavesNoChild(t *testing.T) {
 			t.Fatalf("the child %d of the check still runs", pid)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Under `lotus supervise` (the FreeBSD rc.d script) an upgrade is allowed, the supervisor follows the new process,
+// a crash of the new process starts the server again, and a clean stop ends the supervisor.
+func TestUpgradeUnderTheSupervisor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts real processes")
+	}
+	s := startUpgradableWith(t, true)
+	first := s.status().PID
+	if first == s.cmd.Process.Pid {
+		t.Fatalf("the status pid %d is the supervisor's", first)
+	}
+	l := startLoad(s.base)
+	time.Sleep(200 * time.Millisecond)
+	code, out, errOut := runCLI("upgrade", "--control", s.sock)
+	if code != 0 || !strings.Contains(out, "upgraded") {
+		t.Fatalf("upgrade under the supervisor: %d\n%s%s\n%s", code, out, errOut, s.output())
+	}
+	second := s.status().PID
+	if second == first || second == 0 {
+		t.Fatalf("status pid after the upgrade: %d (before %d)", second, first)
+	}
+	time.Sleep(500 * time.Millisecond)
+	l.finish(t)
+	select {
+	case code := <-s.exited:
+		s.exited <- code
+		t.Fatalf("the supervisor ended (code %d) when the first process did\n%s", code, s.output())
+	default:
+	}
+	// A second upgrade: the new process tells the supervisor too.
+	if code, out, errOut := runCLI("upgrade", "--control", s.sock); code != 0 {
+		t.Fatalf("second upgrade: %d\n%s%s", code, out, errOut)
+	}
+	third := s.status().PID
+	if third == second {
+		t.Fatalf("the second upgrade kept pid %d", third)
+	}
+
+	// The process the supervisor follows is killed (a crash): the server is started again.
+	time.Sleep(300 * time.Millisecond)
+	if err := syscall.Kill(third, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	var fourth int
+	for time.Now().Before(deadline) {
+		if code, out, _ := runCLI("status", "--json", "--control", s.sock); code == 0 {
+			var st control.Status
+			if json.Unmarshal([]byte(out), &st) == nil && st.PID != 0 && st.PID != third {
+				fourth = st.PID
+				break
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if fourth == 0 {
+		t.Fatalf("the supervisor did not start the server again after a crash\n%s", s.output())
+	}
+
+	// A clean stop ends the supervisor, with exit code 0.
+	if code, _, errOut := runCLI("stop", "--control", s.sock); code != 0 {
+		t.Fatalf("stop: %d %s", code, errOut)
+	}
+	select {
+	case code := <-s.exited:
+		s.exited <- code
+		if code != 0 {
+			t.Errorf("the supervisor exited with %d after a clean stop", code)
+		}
+	case <-time.After(20 * time.Second):
+		t.Errorf("the supervisor did not end after a clean stop\n%s", s.output())
 	}
 }

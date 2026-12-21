@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 const serviceUsage = `usage: lotus service unit [--config FILE] [--user NAME] [--binary PATH]
@@ -16,9 +17,10 @@ const serviceUsage = `usage: lotus service unit [--config FILE] [--user NAME] [-
        lotus service restart
 
 unit      prints the service definition for this system (a systemd unit on Linux, an
-          rc.d script on FreeBSD)
-install   Linux: writes /etc/systemd/system/lotus.service. Windows: registers the LOTUS
-          service (starts at boot, restarts on failure)
+          rc.d script on FreeBSD, a launchd property list on macOS)
+install   Linux: writes /etc/systemd/system/lotus.service. FreeBSD: writes
+          /usr/local/etc/rc.d/lotus. macOS: writes /Library/LaunchDaemons/dev.lotus.server.plist.
+          Windows: registers the LOTUS service (starts at boot, restarts on failure)
 uninstall removes what install made
 restart stops the Windows service and starts it again (Administrator shell)
 
@@ -87,6 +89,8 @@ func serviceUnit(goos string, p serviceParams) (string, error) {
 		return systemdUnit(p), nil
 	case "freebsd":
 		return rcdScript(p), nil
+	case "darwin":
+		return launchdPlist(p), nil
 	}
 	return "", fmt.Errorf("there is no service definition to print on %s (on Windows use `lotus service install`)", goos)
 }
@@ -170,14 +174,60 @@ load_rc_config $name
 : ${lotus_config:=%[3]s}
 
 pidfile=/var/run/lotus.pid
+# lotus supervise starts the server again when it crashes and follows it through a binary upgrade (lotus upgrade):
+# daemon -r would start a second copy next to the upgraded process.
 command=/usr/sbin/daemon
-command_args="-f -P ${pidfile} -u ${lotus_user} -r %[2]s start -config ${lotus_config}"
+command_args="-f -P ${pidfile} -u ${lotus_user} %[2]s supervise -- %[2]s start -config ${lotus_config}"
 extra_commands=reload
 reload_cmd="%[2]s reload"
-# daemon -r would start a second copy when an upgraded process hands over, so lotus upgrade refuses under rc.d.
-export LOTUS_SUPERVISOR=daemon
 stop_cmd="%[2]s stop"
 
 run_rc_command "$1"
 `, p.User, p.Binary, p.Config)
+}
+
+// launchdLabel is the label of the macOS service.
+const launchdLabel = "dev.lotus.server"
+
+// launchdPlist is the property list of a system-wide launch daemon: started at boot, restarted when it exits, run as
+// an unprivileged account (ports below 1024 are open to every program on macOS 10.14 and later). Not tested on a Mac.
+func launchdPlist(p serviceParams) string {
+	esc := func(s string) string {
+		return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+	}
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>%[4]s</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>%[2]s</string>
+        <string>start</string>
+        <string>-config</string>
+        <string>%[3]s</string>
+    </array>
+    <key>UserName</key>
+    <string>%[1]s</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>2</integer>
+    <key>ExitTimeOut</key>
+    <integer>40</integer>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>65536</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/usr/local/var/log/lotus/lotus.log</string>
+    <key>StandardErrorPath</key>
+    <string>/usr/local/var/log/lotus/lotus.log</string>
+</dict>
+</plist>
+`, esc(p.User), esc(p.Binary), esc(p.Config), launchdLabel)
 }

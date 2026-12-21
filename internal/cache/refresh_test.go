@@ -19,6 +19,8 @@ type origin struct {
 	extra    http.Header // added to a 304
 	seenINM  []string
 	seenBG   []bool
+	seenRng  []string
+	seenMeth []string
 	cc       string
 	cookie   bool
 	badEtag  string // the 304 carries this ETag instead
@@ -40,6 +42,8 @@ func (o *origin) handler() http.HandlerFunc {
 		o.mu.Lock()
 		o.seenINM = append(o.seenINM, r.Header.Get("If-None-Match"))
 		o.seenBG = append(o.seenBG, Background(r))
+		o.seenRng = append(o.seenRng, r.Header.Get("Range"))
+		o.seenMeth = append(o.seenMeth, r.Method)
 		body, etag, cc, wait, started := o.body, o.etag, o.cc, o.wait, o.started
 		o.mu.Unlock()
 		if started != nil {
@@ -724,17 +728,86 @@ func TestRevalidateWithoutTheFetchLock(t *testing.T) {
 	}
 }
 
-func TestRevalidateIsForPlainGetsOnly(t *testing.T) {
+func TestRevalidateHeadAndRange(t *testing.T) {
+	rng := func(r *http.Request) { r.Header.Set("Range", "bytes=0-1") }
 	e := newEnv(t, 1<<20, 1<<16)
 	o := newOrigin("one", `"v1"`)
 	h := o.handler()
 	e.do("GET", "/a", revOpts(), nil, h)
+
+	// HEAD: the backend is asked, a 304 renews the copy and the answer has no body.
 	e.advance(2 * time.Minute)
-	e.do("HEAD", "/a", revOpts(), nil, h)
-	e.do("GET", "/a", revOpts(), func(r *http.Request) { r.Header.Set("Range", "bytes=0-1") }, h)
-	for i, v := range o.inm()[1:] {
-		if v != "" {
-			t.Fatalf("request %d was conditional: %q", i, v)
+	r := e.do("HEAD", "/a", revOpts(), nil, h)
+	if xcache(r) != "REVALIDATED" || r.Code != 200 || r.Body.Len() != 0 {
+		t.Fatalf("HEAD: %s %d %q", xcache(r), r.Code, r.Body.String())
+	}
+	if got := o.inm(); len(got) != 2 || got[1] != `"v1"` {
+		t.Fatalf("backend saw %q", got)
+	}
+	if r := e.do("GET", "/a", revOpts(), nil, h); xcache(r) != "HIT" || e.calls.Load() != 2 {
+		t.Fatalf("GET after HEAD: %s calls=%d", xcache(r), e.calls.Load())
+	}
+
+	// Range: asked with the visitor's range too; a 304 gives the part from the renewed copy.
+	e.advance(2 * time.Minute)
+	r = e.do("GET", "/a", revOpts(), rng, h)
+	if xcache(r) != "REVALIDATED" || r.Code != http.StatusPartialContent || r.Body.String() != "on" {
+		t.Fatalf("Range: %s %d %q", xcache(r), r.Code, r.Body.String())
+	}
+	if got := o.inm(); len(got) != 3 || got[2] != `"v1"` {
+		t.Fatalf("backend saw %q", got)
+	}
+	if o.seenRng[2] != "bytes=0-1" {
+		t.Fatalf("the conditional request lost the visitor's Range: %q", o.seenRng)
+	}
+
+	// A changed resource: the visitor gets the backend's answer and the next plain GET fetches again.
+	o.set("two", `"v2"`)
+	e.advance(2 * time.Minute)
+	if r := e.do("GET", "/a", revOpts(), rng, h); r.Body.String() != "two" {
+		t.Fatalf("changed, Range: %s %q", xcache(r), r.Body.String())
+	}
+	if r := e.do("GET", "/a", revOpts(), nil, h); r.Body.String() != "two" || xcache(r) == "HIT" && e.calls.Load() < 4 {
+		t.Fatalf("after change: %s %q", xcache(r), r.Body.String())
+	}
+
+	// A visitor's own conditions are never replaced by ours.
+	e.advance(2 * time.Minute)
+	n := len(o.inm())
+	e.do("GET", "/a", revOpts(), func(r *http.Request) { rng(r); r.Header.Set("If-Range", `"v2"`) }, h)
+	if got := o.inm(); len(got) != n+1 || got[n] != "" {
+		t.Fatalf("a request with If-Range was made conditional: %q", got)
+	}
+}
+
+func TestStaleWhileRevalidateForHeadAndRange(t *testing.T) {
+	opts := func() Options {
+		return Options{TTL: time.Minute, StaleWhileRevalidate: time.Hour, Revalidate: time.Hour, LockTimeout: 2 * time.Second}
+	}
+	for name, mod := range map[string]struct {
+		method string
+		f      func(*http.Request)
+		code   int
+		body   string
+	}{
+		"HEAD":  {"HEAD", nil, 200, ""},
+		"Range": {"GET", func(r *http.Request) { r.Header.Set("Range", "bytes=0-1") }, http.StatusPartialContent, "on"},
+	} {
+		e := newEnv(t, 1<<20, 1<<16)
+		o := newOrigin("one", `"v1"`)
+		h := o.handler()
+		e.do("GET", "/a", opts(), nil, h)
+		e.advance(2 * time.Minute)
+		r := e.do(mod.method, "/a", opts(), mod.f, h)
+		if xcache(r) != "STALE" || r.Code != mod.code || r.Body.String() != mod.body {
+			t.Fatalf("%s: %s %d %q", name, xcache(r), r.Code, r.Body.String())
+		}
+		waitFor(t, name+" refresh", func() bool { return e.quiet() && len(o.inm()) == 2 })
+		if got := o.inm(); got[1] != `"v1"` || o.seenMeth[1] != "GET" || o.seenRng[1] != "" {
+			t.Fatalf("%s: the refresh was not a conditional whole GET: %q %q %q", name, got, o.seenMeth, o.seenRng)
+		}
+		if r := e.do("GET", "/a", opts(), nil, h); xcache(r) != "HIT" {
+			t.Fatalf("%s: after the refresh: %s", name, xcache(r))
 		}
 	}
 }
@@ -753,5 +826,73 @@ func TestDiskKeepsTheLaterResponseFromAnUpstreamCache(t *testing.T) {
 	e.restart(dir, 1<<20)
 	if r := e.do("GET", "/a", opts, nil, page("never")); r.Body.String() != "two" {
 		t.Fatalf("got %q", r.Body.String())
+	}
+}
+
+func TestClientRefreshAsksTheBackendOnAHardRefresh(t *testing.T) {
+	opts := func() Options { o := defaults(); o.ClientRefresh = 10 * time.Second; return o }
+	hard := func(r *http.Request) { r.Header.Set("Cache-Control", "no-cache") }
+
+	e := newEnv(t, 1<<20, 1<<16)
+	o := newOrigin("one", `"v1"`)
+	h := o.handler()
+	e.do("GET", "/a", opts(), nil, h)
+
+	// A copy younger than ClientRefresh is served, whatever the visitor asks for.
+	e.advance(3 * time.Second)
+	if r := e.do("GET", "/a", opts(), hard, h); xcache(r) != "HIT" || e.calls.Load() != 1 {
+		t.Fatalf("young copy: %s calls=%d", xcache(r), e.calls.Load())
+	}
+	// An ordinary request never asks.
+	e.advance(20 * time.Second)
+	if r := e.do("GET", "/a", opts(), nil, h); xcache(r) != "HIT" || e.calls.Load() != 1 {
+		t.Fatalf("plain request: %s calls=%d", xcache(r), e.calls.Load())
+	}
+	// A hard refresh of an older copy asks conditionally; a 304 renews it.
+	if r := e.do("GET", "/a", opts(), hard, h); xcache(r) != "REVALIDATED" || r.Body.String() != "one" || e.calls.Load() != 2 {
+		t.Fatalf("hard refresh: %s %q calls=%d", xcache(r), r.Body.String(), e.calls.Load())
+	}
+	if got := o.inm(); len(got) != 2 || got[1] != `"v1"` {
+		t.Fatalf("backend saw %q", got)
+	}
+	// Renewed: the next hard refresh within the interval is a hit (the amplification limit).
+	if r := e.do("GET", "/a", opts(), hard, h); xcache(r) != "HIT" || e.calls.Load() != 2 {
+		t.Fatalf("right after: %s calls=%d", xcache(r), e.calls.Load())
+	}
+	// A changed response replaces the copy.
+	o.set("two", `"v2"`)
+	e.advance(11 * time.Second)
+	if r := e.do("GET", "/a", opts(), func(r *http.Request) { r.Header.Set("Pragma", "no-cache") }, h); r.Body.String() != "two" {
+		t.Fatalf("changed: %s %q", xcache(r), r.Body.String())
+	}
+	if r := e.do("GET", "/a", opts(), nil, h); xcache(r) != "HIT" || r.Body.String() != "two" {
+		t.Fatalf("after replace: %s %q", xcache(r), r.Body.String())
+	}
+
+	// Not asked about: the feature off (the default), a Range request, other cache directives.
+	e2 := newEnv(t, 1<<20, 1<<16)
+	o2 := newOrigin("one", `"v1"`)
+	h2 := o2.handler()
+	e2.do("GET", "/a", defaults(), nil, h2)
+	e2.advance(30 * time.Second)
+	if r := e2.do("GET", "/a", defaults(), hard, h2); xcache(r) != "HIT" || e2.calls.Load() != 1 {
+		t.Fatalf("feature off: %s calls=%d", xcache(r), e2.calls.Load())
+	}
+	for name, mod := range map[string]func(*http.Request){
+		"range":     func(r *http.Request) { r.Header.Set("Cache-Control", "no-cache"); r.Header.Set("Range", "bytes=0-1") },
+		"max-stale": func(r *http.Request) { r.Header.Set("Cache-Control", "max-stale=60") },
+		"max-age":   func(r *http.Request) { r.Header.Set("Cache-Control", "max-age=30") },
+	} {
+		e2.do("GET", "/a", opts(), mod, h2)
+		if name != "range" && e2.calls.Load() != 1 {
+			t.Errorf("%s reached the backend", name)
+		}
+	}
+	// max-age=0 counts, and so does a request with its own condition only when it is not a conditional one.
+	if r := e2.do("GET", "/a", opts(), func(r *http.Request) { r.Header.Set("Cache-Control", "max-age=0") }, h2); xcache(r) != "REVALIDATED" {
+		t.Fatalf("max-age=0: %s", xcache(r))
+	}
+	if !wantsFresh(http.Header{"Cache-Control": {"max-age=0, private"}}) || wantsFresh(http.Header{"Cache-Control": {"max-age=60"}}) {
+		t.Errorf("wantsFresh")
 	}
 }

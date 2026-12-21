@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -848,6 +849,46 @@ func TestCacheDiskTierSurvivesARestart(t *testing.T) {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("metric %s missing", want)
 		}
+	}
+}
+
+func TestCacheDiskTierKeepsLargeResponsesOnDiskOnly(t *testing.T) {
+	big := strings.Repeat("0123456789abcdef", 64<<10) // 1 MiB, the limit of a memory entry
+	big += big                                        // 2 MiB: above it
+	be := newCounted(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(big)))
+		io.WriteString(w, big)
+	})
+	zone := diskZone(t)
+	zone.DiskMaxEntry = 8 << 20
+	h1 := start(t, cachedConfig(t, be.srv.URL, defaultRouteCache(), zone))
+	base1 := "http://" + h1.addr("http")
+	if resp, body := do(t, "GET", base1+"/app/big", nil, ""); xc(resp) != "MISS" || body != big {
+		t.Fatalf("first: %s, %d bytes", xc(resp), len(body))
+	}
+	waitDiskFiles(t, h1, 1)
+	if infos, _ := h1.srv.Caches("pages"); infos[0].Entries != 0 {
+		t.Fatalf("memory holds %d entries", infos[0].Entries)
+	}
+	h1.srv.Shutdown(context.Background())
+
+	h2 := start(t, cachedConfig(t, be.srv.URL, defaultRouteCache(), zone))
+	base2 := "http://" + h2.addr("http")
+	waitDiskFiles(t, h2, 1)
+	if resp, body := do(t, "GET", base2+"/app/big", nil, ""); xc(resp) != "HIT" || body != big {
+		t.Fatalf("after a restart: %s, %d bytes", xc(resp), len(body))
+	}
+	if be.count() != 1 {
+		t.Fatalf("the backend ran %d times, want 1", be.count())
+	}
+
+	// Without the setting the same response is passed on and not kept.
+	zone2 := diskZone(t)
+	h3 := start(t, cachedConfig(t, be.srv.URL, defaultRouteCache(), zone2))
+	base3 := "http://" + h3.addr("http")
+	do(t, "GET", base3+"/app/big", nil, "")
+	if resp, _ := do(t, "GET", base3+"/app/big", nil, ""); xc(resp) == "HIT" {
+		t.Fatal("a response above max_entry_size was kept without disk_max_entry_size")
 	}
 }
 

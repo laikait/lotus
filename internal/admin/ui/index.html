@@ -437,6 +437,15 @@
       <tbody id="cache-rows"></tbody>
     </table>
 
+    <div id="cache-more" hidden>
+      <h2>Disk and refreshing</h2>
+      <p class="field-hint">Zones with a folder on disk show their files. Refreshing counts the answers made from an old copy: the backend said "not changed" (revalidated), an old copy was sent while a new one was fetched (updating), and the background fetches that ran or were skipped.</p>
+      <table class="table">
+        <thead><tr><th>Zone</th><th>Files</th><th>Disk size</th><th>Disk hits</th><th>Written</th><th>Dropped</th><th>Errors</th><th>Damaged</th><th>Revalidated</th><th>Updating</th><th>Refreshes</th><th>Skipped</th></tr></thead>
+        <tbody id="cache-more-rows"></tbody>
+      </table>
+    </div>
+
     <form id="purge-form" class="card form" hidden>
       <h2>Purge</h2>
       <label for="p-zone">Zone</label>

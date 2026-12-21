@@ -1,0 +1,27 @@
+#!/bin/sh
+# Runs after the macOS installer package has copied the files. Makes the service account; starts nothing.
+if ! dscl . -read /Users/_lotus >/dev/null 2>&1; then
+    # service accounts live in the range 200 to 399: take the first number free as both a user id and a group id
+    gid=300
+    while dscl . -list /Users UniqueID | awk '{print $2}' | grep -qx "$gid" || dscl . -list /Groups PrimaryGroupID | awk '{print $2}' | grep -qx "$gid"; do
+        gid=$((gid + 1))
+    done
+    uid=$gid
+    dscl . -create /Groups/_lotus
+    dscl . -create /Groups/_lotus PrimaryGroupID "$gid"
+    dscl . -create /Users/_lotus
+    dscl . -create /Users/_lotus UniqueID "$uid"
+    dscl . -create /Users/_lotus PrimaryGroupID "$gid"
+    dscl . -create /Users/_lotus UserShell /usr/bin/false
+    dscl . -create /Users/_lotus NFSHomeDirectory /var/empty
+    dscl . -create /Users/_lotus RealName "LOTUS web server"
+fi
+conf=/usr/local/etc/lotus/main.conf
+mkdir -p /usr/local/etc/lotus/sites.d
+if [ ! -e "$conf" ]; then
+    cp /usr/local/etc/lotus/main.conf.sample "$conf"
+    /usr/local/bin/lotus listener add http 0.0.0.0:8080 --config "$conf" >/dev/null 2>&1 || true
+fi
+mkdir -p /usr/local/var/log/lotus
+chown -R _lotus:_lotus /usr/local/etc/lotus /usr/local/var/log/lotus
+exit 0

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -382,5 +383,70 @@ func TestProxyReloadReplacesUpstreams(t *testing.T) {
 	}
 	if _, body := do(t, "GET", base+"/", nil, ""); body != "second" {
 		t.Errorf("after reload: %q", body)
+	}
+}
+
+// The old process of a binary upgrade waits for a WebSocket that is still open (and does not wait past its limit).
+func TestShutdownAfterHandoverWaitsForWebSockets(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wait      time.Duration
+		closeAt   time.Duration // when the backend ends the WebSocket
+		wantEarly bool          // the shutdown must have finished before the WebSocket ended
+	}{
+		{"waits until the WebSocket ends", 10 * time.Second, 700 * time.Millisecond, false},
+		{"gives up after its limit", 300 * time.Millisecond, 5 * time.Second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			var once sync.Once
+			closeRelease := func() { once.Do(func() { close(release) }) }
+			be := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c, rw, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+				rw.Flush()
+				<-release
+			}))
+			defer be.Close()
+			defer closeRelease()
+			h, _ := proxyServer(t, []model.Upstream{upstreamOf("app", be.URL)}, []model.Route{proxyRoute("/ws", model.Actions{Proxy: "app"})}, nil)
+			h.srv.upgradeWait = tc.wait
+			c, err := net.Dial("tcp", h.addr("http"))
+			must(t, err)
+			defer c.Close()
+			fmt.Fprint(c, "GET /ws HTTP/1.1\r\nHost: a.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: x3JJHMbDL1EzLkh9GBhXDw==\r\n\r\n")
+			br := bufio.NewReader(c)
+			if status, _ := br.ReadString('\n'); !strings.Contains(status, "101") {
+				t.Fatalf("status line %q", status)
+			}
+			for h.srv.upgraded.Load() != 1 {
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			start := time.Now()
+			done := make(chan error, 1)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				done <- h.srv.ShutdownAfterHandover(ctx)
+			}()
+			time.AfterFunc(tc.closeAt, closeRelease)
+			select {
+			case <-done:
+			case <-time.After(15 * time.Second):
+				t.Fatal("ShutdownAfterHandover did not return")
+			}
+			took := time.Since(start)
+			if tc.wantEarly && took > 3*time.Second {
+				t.Errorf("waited %v for a WebSocket with a limit of %v", took, tc.wait)
+			}
+			if !tc.wantEarly && took < tc.closeAt-100*time.Millisecond {
+				t.Errorf("returned after %v, before the WebSocket ended at %v", took, tc.closeAt)
+			}
+		})
 	}
 }

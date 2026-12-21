@@ -101,6 +101,7 @@ func (s *Store) refresh(r *http.Request, k Key, o Options, e *Entry, epoch uint6
 	ctx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(r.Context()), bgKey{}, true), refreshTimeout)
 	stop := context.AfterFunc(s.bgCtx, cancel) // the store's end ends it too
 	plain := plainRequest(r, ctx)
+	plain.Method = http.MethodGet // a HEAD or Range visitor was served; the copy is refreshed whole
 	var cond *Entry
 	if hasValidator(e.header) && s.now().Sub(e.fresh) < o.Revalidate {
 		cond = e

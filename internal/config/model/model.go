@@ -80,6 +80,8 @@ type Admin struct {
 	Certificate    string         `json:"certificate,omitempty"`
 	CertificateKey string         `json:"certificate_key,omitempty"`
 	Allow          []netip.Prefix `json:"allow,omitempty"`
+	ClientAuth     string         `json:"client_auth,omitempty"` // "" or "required": clients must show a certificate of ClientCA
+	ClientCA       []string       `json:"client_ca,omitempty"`
 }
 
 // Compression says which responses are compressed, and how.
@@ -137,6 +139,8 @@ type CacheZone struct {
 	MaxEntrySize int64  `json:"max_entry_size"`
 	Path         string `json:"path,omitempty"`          // the disk tier's folder; empty = memory only
 	DiskMaxSize  int64  `json:"disk_max_size,omitempty"` // the most the files may use
+	// DiskMaxEntry is the largest body kept on disk; above MaxEntrySize such a body lives on disk only (0: same as MaxEntrySize).
+	DiskMaxEntry int64 `json:"disk_max_entry_size,omitempty"`
 }
 
 // Cookie modes of a route's cache.
@@ -155,6 +159,7 @@ type RouteCache struct {
 	// StaleWhileRevalidate and Revalidate: see cache.Options.
 	StaleWhileRevalidate Duration `json:"stale_while_revalidate"`
 	Revalidate           Duration `json:"revalidate"`
+	ClientRefresh        Duration `json:"client_refresh"` // see cache.Options.ClientRefresh
 	LockTimeout          Duration `json:"lock_timeout"`
 	// Cookies is CookiesBypassAny (the default), CookiesBypassNone or
 	// CookiesBypassNamed; with the last, BypassCookies lists the names (a
@@ -377,6 +382,9 @@ type Site struct {
 	ErrorPages map[int]string `json:"error_pages,omitempty"`
 	// HTAccess is set when the site reads .htaccess files.
 	HTAccess *HTAccess `json:"htaccess,omitempty"`
+	// BasicAuth asks for a user name and password (HTTP Basic) on the listed paths; nil when off.
+	BasicAuth *BasicAuth `json:"basic_auth,omitempty"`
+
 	// RateLimit limits the requests of every client of the site.
 	RateLimit *RateLimit `json:"rate_limit,omitempty"`
 	// Compression is the effective compression of the site; nil means off.
@@ -398,8 +406,16 @@ type ClientAuth struct {
 	VerifyDepth  int      `json:"verify_depth"`           // intermediates allowed; -1 = no limit
 	Fingerprints []string `json:"fingerprints,omitempty"` // allowed SHA-256 fingerprints of the leaf, lowercase hex
 	CRLFiles     []string `json:"crl_files,omitempty"`    // certificate revocation lists (PEM or DER) of the authorities
+	OCSP         string   `json:"ocsp,omitempty"`         // "", "soft" or "hard": ask the certificate's OCSP responder
 	Subjects     []string `json:"subjects,omitempty"`     // allowed subject names of the leaf (RFC 2253 form)
 	SANs         []string `json:"sans,omitempty"`         // allowed subject alternative names: dns:, email:, uri:, ip:
+}
+
+// BasicAuth is a site's password protection, set in the configuration (not in .htaccess files).
+type BasicAuth struct {
+	UsersFile string   `json:"users_file"`      // htpasswd file (bcrypt, apr1 or {SHA})
+	Realm     string   `json:"realm"`           // shown by the browser's password dialog
+	Paths     []string `json:"paths,omitempty"` // URL prefixes that need a password; none means the whole site
 }
 
 // RateLimit is a token-bucket limit on requests.

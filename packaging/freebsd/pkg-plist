@@ -1,0 +1,8 @@
+bin/lotus
+etc/rc.d/lotus
+@sample etc/lotus/main.conf.sample
+@dir(lotus,lotus,0750) etc/lotus/sites.d
+@dir(lotus,lotus,0750) /var/log/lotus
+share/doc/lotus/LICENSE
+share/doc/lotus/LICENSE-APACHE-2.0
+share/doc/lotus/THIRD_PARTY_NOTICES.md

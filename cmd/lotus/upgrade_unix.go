@@ -44,7 +44,7 @@ func upgradeSignal() (<-chan os.Signal, func()) {
 // for the end of the service (systemd stops what is left, FreeBSD's daemon -r starts a second copy).
 func upgradeBlocked() string {
 	if os.Getenv("LOTUS_SUPERVISOR") == "daemon" {
-		return "the rc.d service (daemon -r) can't follow a new process yet; use: service lotus restart"
+		return "this service is run by daemon -r (an old rc.d script), which can't follow a new process: install the current script (lotus service install --force) and restart once, or use: service lotus restart"
 	}
 	if os.Getenv("INVOCATION_ID") != "" && os.Getenv("NOTIFY_SOCKET") == "" {
 		return "the systemd unit is Type=simple, so systemd can't be told the new process ID; install the current unit " +
@@ -358,7 +358,19 @@ func (a *app) startSuccessor(bin, path string) successorOutcome {
 				"error", qerr, "main_pid", before)
 		}
 	}
+	// A supervisor (lotus supervise, FreeBSD's rc.d) learns the new process ID the same way: it follows the process
+	// from now on. As with systemd there is no going back after it has been told.
+	supervised := false
+	if os.Getenv("LOTUS_SUPERVISOR_SOCK") != "" {
+		if err := superviseMainPID(pid); err != nil {
+			return takeBack("could not give the new process ID to the supervisor: " + err.Error())
+		}
+		supervised = true
+	}
 	published, err := sdNotifyMainPID(pid)
+	if supervised {
+		published, err = true, nil
+	}
 	if err != nil && !published {
 		return takeBack("could not give the new process ID to systemd: " + err.Error())
 	}

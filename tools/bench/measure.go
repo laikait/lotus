@@ -29,6 +29,11 @@ type Scenario struct {
 	// H3 uses HTTP/3 over QUIC (UDP), to the same port number as the https
 	// listener.
 	Secure, H2, H3, NewConn bool
+	// WS runs the WebSocket echo through the proxy route (ws.go): one
+	// connection per worker, one message at a time.
+	WS bool
+	// NeedsPHP scenarios run only when -php-cgi names a real php-cgi.
+	NeedsPHP bool
 }
 
 // secureHost is the name of the site that is served over TLS.
@@ -48,6 +53,8 @@ var scenarios = []Scenario{
 	{Name: "h3-ping", Path: "/ping", Secure: true, H3: true, Note: "the ping route over HTTP/3: one QUIC connection, the workers' requests are streams"},
 	{Name: "h3-static-100k", Path: "/medium.bin", Secure: true, H3: true, Note: "a 100 KiB file over HTTP/3"},
 	{Name: "php-fcgi", Path: "/hello.php", Note: "a .php script answered by a FastCGI stub (not PHP): LOTUS's FastCGI path"},
+	{Name: "php-real", Path: "/real/hello.php", NeedsPHP: true, Note: "a real php-cgi (4 processes run by LOTUS, -php-cgi) printing 1 KiB: PHP's own cost included"},
+	{Name: "websocket", Path: "/proxy/ws", WS: true, Note: "a 100-byte message echoed through the proxy over an upgraded connection: round trips per second"},
 	{Name: "not-found", Path: "/no/such/file", Note: "a 404 for a file that doesn't exist"},
 }
 
@@ -72,6 +79,11 @@ type Result struct {
 	P99ms    float64 `json:"p99_ms"`
 	MaxMs    float64 `json:"max_ms"`
 	MBps     float64 `json:"mb_per_s"`
+
+	// Garbage collection of the server during the scenario (zero when its metrics could not be read).
+	GCCycles     int     `json:"gc_cycles,omitempty"`
+	GCAvgPauseMs float64 `json:"gc_avg_pause_ms,omitempty"`
+	GCMaxPauseMs float64 `json:"gc_max_pause_ms,omitempty"` // the longest of the server's last 256 pauses: with fewer cycles than that it includes earlier scenarios
 }
 
 // Report is a whole run.
@@ -86,6 +98,9 @@ type Report struct {
 // measure runs one scenario: connections workers send requests one after the
 // other (closed loop) for the warm-up and then for the measured time.
 func measure(base string, sc Scenario, conns int, warmup, duration time.Duration) Result {
+	if sc.WS {
+		return measureWS(base, sc, conns, warmup, duration)
+	}
 	tr := &http.Transport{
 		MaxIdleConns: conns, MaxIdleConnsPerHost: conns, MaxConnsPerHost: conns,
 		DisableCompression: true, // the scenario decides what to accept
@@ -235,6 +250,31 @@ func Compare(base, cur Report, maxRPSDrop, maxP99Rise float64) []string {
 			if rise := (r.P99ms - b.P99ms) / b.P99ms * 100; rise > maxP99Rise {
 				problems = append(problems, fmt.Sprintf("%s: p99 %.2f ms, %.0f%% more than the baseline's %.2f ms", r.Name, r.P99ms, rise, b.P99ms))
 			}
+		}
+	}
+	return problems
+}
+
+// CompareMemory lists the idle-memory measurements of cur whose bytes per
+// connection rose by more than maxRise percent over the baseline's. Nothing is
+// compared across machines (Compare says so), or for a measurement one of the
+// two runs does not have (the figures exist only on Linux, and only with -idle).
+func CompareMemory(base, cur Report, maxRise float64) []string {
+	if base.Machine.OS != cur.Machine.OS || base.Machine.Arch != cur.Machine.Arch || base.Machine.CPUs != cur.Machine.CPUs {
+		return nil
+	}
+	byName := map[string]Memory{}
+	for _, m := range base.Memory {
+		byName[m.Name] = m
+	}
+	var problems []string
+	for _, m := range cur.Memory {
+		b, ok := byName[m.Name]
+		if !ok || b.PerConnKiB <= 0 || b.Connections != m.Connections {
+			continue // a different number of connections gives a different slack: not comparable
+		}
+		if rise := (m.PerConnKiB - b.PerConnKiB) / b.PerConnKiB * 100; rise > maxRise {
+			problems = append(problems, fmt.Sprintf("%s: %.1f KiB per connection, %.0f%% more than the baseline's %.1f KiB", m.Name, m.PerConnKiB, rise, b.PerConnKiB))
 		}
 	}
 	return problems

@@ -65,6 +65,15 @@ dist:
 security:
 	go test -count=1 -run "^TestSecurity" ./...
 
+# Benchmark regression gate: the current tree against the newest tag (or REF=...) on this machine (scripts/bench-gate.sh).
+bench-gate:
+	bash scripts/bench-gate.sh $(REF)
+
+# Every Fuzz target for FUZZTIME each (default 30s); crashing inputs land in testdata/fuzz/ of the package: commit them (scripts/fuzz.sh).
+FUZZTIME ?= 30s
+fuzz:
+	bash scripts/fuzz.sh $(FUZZTIME)
+
 # 1,000 configuration reloads under load (checklist row 14); skipped by plain `go test` (needs LOTUS_RELOAD_STRESS=1).
 reload-stress: export LOTUS_RELOAD_STRESS = 1
 reload-stress:

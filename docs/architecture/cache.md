@@ -51,11 +51,13 @@ produced is kept.
 | `max_entry_size` | `1mib` | Largest body that is kept. Bigger responses are passed on and not stored. Can't exceed `max_size`. |
 | `path` | none | A folder for the disk tier (see below). A relative path is taken from the main configuration file's folder. Every zone needs a folder of its own, and none may lie inside another's. |
 | `disk_max_size` | none | The most disk space the zone's files may use. Needed with `path` and the other way round. Can't be smaller than `max_entry_size`. |
+| `disk_max_entry_size` | `max_entry_size` | Largest body kept on disk. A body above `max_entry_size` and up to this is kept **on disk only** (see "Large responses"). Needs `path`; between `max_entry_size` and `disk_max_size`. |
 | `ttl` | `0s` | Lifetime of a response that has none of its own. With `0s`, only responses that say how long they are good for (`max-age`, `s-maxage`, `Expires`) are kept. |
 | `negative_ttl` | `0s` | The same for 404 and 410. |
 | `stale_if_error` | `0s` | How long past its lifetime an entry may still be served when the backend fails. |
 | `stale_while_revalidate` | `0s` | How long past its lifetime an entry is served at once (`X-Cache: STALE`) while a refresh runs in the background. |
 | `revalidate` | `0s` | How long past its lifetime an entry that has an `ETag` or `Last-Modified` is kept so the backend can be asked whether it changed (see below). |
+| `client_refresh` | `0s` | A visitor's `Cache-Control: no-cache`, `max-age=0` or `Pragma: no-cache` (a hard refresh) on a plain GET goes to the backend (conditionally when the copy has a validator) when the stored copy is at least this old; a younger copy is served. Anyone can send the header, so this is also the most often a URL can be pushed to the backend this way. Off by default. |
 | `lock_timeout` | `5s` | How long a request waits for one that is fetching the same URL. `0s` turns waiting off. |
 | `bypass_cookies` | `any` | `any`: a request with a cookie never uses the cache. `none`: cookies are ignored. A list: only the named cookies matter (a trailing `*` matches a prefix). |
 
@@ -168,7 +170,7 @@ missed at the same time) is never overwritten by a slower one.
 
 ## Serving the old copy while refreshing
 
-With `stale_while_revalidate`, a GET (not a Range request) for an entry within that
+With `stale_while_revalidate`, a GET, a HEAD or a Range request for an entry within that
 window past its lifetime is answered at once from the old copy (`X-Cache: STALE`) and
 a refresh starts in the background: a conditional request when `revalidate` applies,
 otherwise a full one. Only one refresh per URL runs, at most eight run in a zone
@@ -218,8 +220,31 @@ With `path` and `disk_max_size`, a zone keeps its responses on disk as well as i
   After a restart, "recently used" is the file's modification time.
 - A purge or a write to a URL removes the files too, and counts a response that is in
   both tiers once. Before a purge returns, nothing it matched can be served.
-- Only responses that fit `max_entry_size` are kept, in either tier. The disk tier is
-  not a place for big files.
+- Only responses that fit `max_entry_size` are kept in memory. A larger one is kept at all
+  only with `disk_max_entry_size` (below).
+
+**Large responses.** With `disk_max_entry_size`, a `200` whose body is above `max_entry_size`
+and up to that size is kept on disk only:
+
+- Only a response that states its `Content-Length` is kept (a chunked one is passed on).
+  The body is copied into a temporary file in the folder's `tmp/` while it is sent to the
+  visitor, and written to its final file in the background when it is complete. A body
+  that ends early, runs past its length, or is cut off by a purge or a write to the URL
+  while it is received is not kept.
+- At most 4 such responses are received or waiting to be written at a time; the others
+  are passed on. Each needs room for a second copy in the folder while it is written.
+- A hit opens the file and streams the body to the visitor, so a large response never
+  fills memory. Ranges, `HEAD`, `If-None-Match` and `If-Modified-Since` work as for other
+  entries. It is not put into memory.
+- It is **not revalidated and never served stale** (`revalidate`, `stale_while_revalidate`
+  and `stale_if_error` do not apply): when its lifetime ends the next request fetches it
+  again. A visitor's hard refresh with `client_refresh` fetches it again too.
+- Its checksum is **not checked** while it is sent (that would read the whole body before
+  the first byte). The file's length and its name are checked; a file that fails them is
+  deleted and the request goes to the backend. A file damaged inside its body, or one
+  rewritten by someone who can write to the folder, is sent as it is.
+- A new, larger response replaces a smaller copy of the same URL in memory; a new, smaller
+  one replaces the large file as usual.
 
 **A file** is named by the SHA-256 of the key (scheme, host, path, query, the `Vary`
 headers and their values) and lives in a sub-folder named by its first two letters:
@@ -336,8 +361,9 @@ of not storing:
 
 ## Limits
 
-- The disk tier is write-through and keeps only responses up to `max_entry_size`; there is
-  no separate (larger) limit for disk, and bodies are read whole into memory.
+- Responses up to `max_entry_size` are read whole into memory when they come back from disk.
+  Larger ones (`disk_max_entry_size`) are streamed, are not revalidated, and their checksum
+  is not verified when they are sent (see "Large responses").
 - A purge deletes files one by one while the disk index is locked. A purge of hundreds of
   thousands of files holds up requests that need the disk (memory hits go on) for as long
   as the file system takes to delete them. After a crash in the middle of a purge a few
@@ -386,10 +412,12 @@ of not storing:
   like that.
 - One lock guards a zone. Hits take it for a map lookup and a list update; zones for
   unrelated sites can be separate to share nothing.
-- Revalidation and background refresh are for plain GET requests. A HEAD or Range request
-  for an old entry is answered by the normal rules (a fetch, or the old copy only when the
-  backend fails).
-- A visitor's own `Cache-Control: no-cache` or `max-age=0` is not looked at (as before).
+- HEAD and Range requests revalidate too (2026-12-21): the backend gets the conditional request (a Range
+  request keeps its `Range`, so a changed resource comes back as the part asked for) and a 304 renews the copy
+  and answers from it. Only a plain GET stores a new response: a HEAD or Range answer from the backend that
+  is not a 304 is passed on and the old copy stays until the next plain GET replaces it. A background refresh
+  made for a HEAD or Range visitor is a whole GET.
+- A visitor's own `Cache-Control: no-cache` or `max-age=0` is looked at only with `client_refresh` (above).
   A response that is already expired when it arrives (`max-age=0`, or a `Age` that uses
   its lifetime up) is not stored, so it can't be revalidated later.
 - A 304 whose `Vary` differs from the stored one is not used (LOTUS asks again in full).

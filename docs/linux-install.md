@@ -141,17 +141,22 @@ The **Restart** button of the web admin works under systemd (the process exits w
 ### FreeBSD (rc.d)
 
 ```sh
-lotus service unit | sudo tee /usr/local/etc/rc.d/lotus > /dev/null
-sudo chmod +x /usr/local/etc/rc.d/lotus
+sudo lotus service install --config /usr/local/etc/lotus/main.conf     # writes /usr/local/etc/rc.d/lotus (mode 0755)
 sudo sysrc lotus_enable=YES
 sudo service lotus start
 ```
 
-`lotus_user` and `lotus_config` can be set in `/etc/rc.conf`. A user other than root cannot bind ports below 1024 on FreeBSD without `sudo sysctl net.inet.ip.portrange.reservedhigh=0`; or use a port such as 8080 behind a firewall rule. The rc.d script has not been run on a real FreeBSD host.
+(`lotus service install` since 2026-12-21; before that: `lotus service unit | sudo tee /usr/local/etc/rc.d/lotus` and `chmod +x`.) Create the account first: `sudo pw useradd lotus -d /nonexistent -s /usr/sbin/nologin`.
+
+A **FreeBSD package** can be built on a FreeBSD host with `scripts/build-freebsd-pkg.sh` (uses `pkg create`; the plist, the account and the first `main.conf` are in `packaging/freebsd/`). It has **never been built or installed**: written without a FreeBSD machine.
+
+`lotus_user` and `lotus_config` can be set in `/etc/rc.conf`. The script runs the server under `lotus supervise`, which starts it again after a crash and follows it through `lotus upgrade`. A user other than root cannot bind ports below 1024 on FreeBSD without `sudo sysctl net.inet.ip.portrange.reservedhigh=0`; or use a port such as 8080 behind a firewall rule. The rc.d script has not been run on a real FreeBSD host.
 
 ### macOS
 
-`lotus service` does not support macOS. To try LOTUS, run it in a terminal: `lotus start --config ./main.conf` (use ports above 1024, for example `lotus listener add http 127.0.0.1:8080 --config ./main.conf`). To keep it running you would write a launchd plist yourself; none is provided or tested.
+To try LOTUS, run it in a terminal: `lotus start --config ./main.conf` (use ports above 1024, for example `lotus listener add http 127.0.0.1:8080 --config ./main.conf`).
+
+To keep it running, since 2026-12-21: `sudo lotus service install --user _lotus --config /usr/local/etc/lotus/main.conf` writes `/Library/LaunchDaemons/dev.lotus.server.plist` (started at boot, restarted when it exits, run as the account), then `sudo launchctl bootstrap system /Library/LaunchDaemons/dev.lotus.server.plist`. The account must exist (`scripts/build-macos-pkg.sh` makes `_lotus` in its post-install step). `scripts/build-macos-pkg.sh` builds an installer package with `pkgbuild` on a Mac; it is **not signed or notarized**. The plist, the package scripts and the launchd run have **never been run on a Mac**; only the plist text is checked (it parses as XML). The web admin's Restart button and `lotus upgrade` are not available under launchd.
 
 ## 5. Check that it works
 

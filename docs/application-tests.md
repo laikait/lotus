@@ -51,3 +51,8 @@ All five pass on Ubuntu 24.04 (WSL 2) with PHP 8.3.6 (`php-cgi`, NTS), MariaDB 1
 `TestLaravelOverPHPFPM` (PHP-FPM 8.3 on a Unix socket, `fastcgi_pass "unix:..."`) passed on the same machine on 2026-12-01 with no change to LOTUS needed. It also passes in the `apps` CI job (`php-fpm` from apt).
 
 The Linux binaries were cross-compiled on Windows and run in WSL; Go was not installed there, so a stand-in `go` script handed the prebuilt server to the test.
+
+
+## PHP-FPM in containers (2026-12-21)
+
+`TestPHPFPMContainer` (`internal/server/php_fpm_container_test.go`) starts the official `php:X.Y-fpm-alpine` image with docker, mounts the site's folder at the same path, publishes php-fpm's port on loopback and runs LOTUS against it over TCP FastCGI: index, query string, a POST body, a status and header set by PHP, a 2 MB response, `PATH_INFO`, a missing script (404) and a cookie. Run it with `LOTUS_FPM_IMAGE=php:8.3-fpm-alpine go test -run TestPHPFPMContainer ./internal/server`; it skips without the variable or without docker. The CI job `php-fpm` runs it for 8.1, 8.2, 8.3 and 8.4 (nightly, on main, by hand). **It has not been run yet**: this machine has no docker, so the test is checked only for compiling and skipping.

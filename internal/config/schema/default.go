@@ -448,6 +448,13 @@ func buildDefault() *Registry {
 		Description: "Certificate revocation lists (PEM or DER files) of the client_ca authorities. With it, a client certificate whose serial number is on its issuer's list is refused, and so is one whose issuer has no current list: a missing or expired list refuses clients instead of letting a revoked certificate in.",
 		Security:    "Read at start and on reload only: replace the file and run `lotus reload` whenever the authority publishes a new list, and before the old one expires (its nextUpdate). Delta and indirect lists are not supported; a list must be signed by the issuer of the certificates it covers. Certificates listed in client_ca that are not authorities (pinned) are not checked against a list: remove them from client_ca instead.",
 	}
+	clientOCSP := &Directive{
+		Name: "client_ocsp", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "mode", Type: Enum("off", "soft", "hard")}},
+		Since: since, Default: "off",
+		Description: "Ask the OCSP responder named in the client certificate (its Authority Information Access) whether the certificate is revoked. soft: a certificate the responder reports revoked is refused, and one it can not answer for (no responder, no reply, a bad reply) is let in. hard: only a signed `good` answer lets a client in; no answer refuses it. Answers are cached until their nextUpdate (at most an hour); a failure is remembered for 30 seconds.",
+		Security:    "The responder's address comes from the certificate, which an authority you trust signed, but LOTUS then makes an outgoing HTTP request to it from the server: with a private authority that may be an internal address. At most 8 requests run at once, each ends after 3 seconds, redirects are not followed, and answers are checked against the issuer's key. soft fails open: use hard, or client_crl, when a revoked certificate must never get in. A pinned certificate (listed in client_ca without being an authority) has no issuer and is not checked.",
+	}
 	symlinks := scalar("symlinks", "policy", Enum("follow", "owner_match", "deny"), "owner_match",
 		"How symbolic links below the document root are treated: deny refuses them, owner_match follows a link only if the link and its target have the same owner, follow allows them. A link that leads outside the document root is always refused, and so is every absolute link, even one that points back inside; use relative links.",
 		"On shared hosts keep owner_match or deny so one tenant can not link to another tenant's files.")
@@ -495,6 +502,20 @@ func buildDefault() *Registry {
 		Description: "Limits how many requests a client may make. Requests over the limit get 429 with Retry-After. In a site it counts every request of the site; in a route it adds a limit for that route (both apply).",
 		Security:    "Counted per client address in memory, with a bounded table. Behind a proxy, list it in trusted_proxies or all clients share one allowance.",
 	}
+	authUsers := scalar("auth_basic_users", "path", String(), "none (no password)",
+		"A password file (htpasswd format: one `user:hash` per line; bcrypt `$2y$`, Apache `$apr1$` and `{SHA}` hashes) that protects the site, or the paths in auth_basic_paths, with HTTP Basic authentication. The file is read when the configuration loads (a missing or unreadable file stops the start or fails the reload) and again, within seconds, when it changes. Make entries with `htpasswd -B` (bcrypt).",
+		"Basic authentication sends the password with every request: use it only on a site served over https. Wrong attempts are counted per client address: 10 within 5 minutes lock that address out for 5 minutes (429). Keep the file outside the document root and readable only by the user LOTUS runs as. The Authorization header is passed on to PHP and proxied backends.")
+	authUsers.TenantForbidden = true
+	authRealm := scalar("auth_basic_realm", "text", String(), "Restricted",
+		"The name the browser's password dialog shows. Needs auth_basic_users.", "None.")
+	authRealm.TenantForbidden = true
+	authPaths := &Directive{
+		Name: "auth_basic_paths", Card: Single, TenantForbidden: true,
+		Args:  []Arg{{Name: "prefixes", Type: List(String(), 1)}},
+		Since: since, Default: "[ \"/\" ] (the whole site)",
+		Description: "The URL path prefixes that need a password, such as [ \"/admin/\", \"/wp-login.php\" ]. A prefix ends at a path segment (`/admin` covers /admin and /admin/x, not /administrator). Paths are compared after `//`, `/./` and `/../` are resolved, without regard to case. /.well-known/acme-challenge/ is always open. Needs auth_basic_users.",
+		Security:    "A prefix protects that URL path only: an application that serves the same page under another path (a PHP front controller reached as /index.php/admin/, a second site name) is not covered. Protect the whole site when in doubt.",
+	}
 	htAuthFailures := scalar("htaccess_auth_failures", "count", Int(0, 1000), "10",
 		"After this many wrong Basic authentication attempts from one client address within htaccess_auth_lockout, further attempts get 429 until the lock-out ends, without checking passwords. 0 turns the lock-out off.",
 		"Without it a password can be guessed as fast as the server answers.")
@@ -507,7 +528,8 @@ func buildDefault() *Registry {
 	r.Define(CtxSite,
 		listeners, aliases, siteTLS, certificate, certificateKey, symlinks, dotfiles, root, index, route, logs, &siteLimits, secHeaders, &siteCompression,
 		errorPage, htOn, htAllow, htUnsupported, htRecheck, htAuthFailures, htAuthLockout, rateLimit,
-		clientAuth, clientCA, clientDepth, clientFP, clientSubjects, clientSANs, clientCRL,
+		clientAuth, clientCA, clientDepth, clientFP, clientSubjects, clientSANs, clientCRL, clientOCSP,
+		authUsers, authRealm, authPaths,
 	)
 
 	// ---- compression ----
@@ -548,6 +570,9 @@ func buildDefault() *Registry {
 		scalar("disk_max_size", "size", Size(1<<20), "none",
 			"Most disk space the zone's files may use. When it is full the least recently used files are deleted. Needs path. Must not be smaller than max_entry_size.",
 			"The budget counts the files LOTUS knows about. Keep the folder on a disk that has room for it, and not on the disk that holds the system or the logs."),
+		scalar("disk_max_entry_size", "size", Size(1), "same as max_entry_size",
+			"Largest response body that is kept on disk. A body above max_entry_size and up to this size is stored only on disk, never in memory, and is read from the file as it is sent to the visitor (ranges work). Needs path. Must lie between max_entry_size and disk_max_size. Only a response that says its Content-Length is stored this way.",
+			"Such a copy is not revalidated and is never served stale: when it expires the next request fetches it again. Its checksum is not checked while it is sent. Up to 4 such responses are copied at once, and each needs temporary room in the folder."),
 	)
 	r.Define(CtxRouteCache,
 		scalar("ttl", "duration", Duration(0), "0s",
@@ -565,6 +590,9 @@ func buildDefault() *Registry {
 		scalar("revalidate", "duration", Duration(0), "0s",
 			"How long past its lifetime an entry that has an ETag or Last-Modified is kept so the backend can be asked whether it changed. If it did not (a 304 answer) the stored copy is kept without the body being sent again. With 0s expired entries are fetched in full. Not used when the visitor's request has conditions of its own.",
 			"The backend gets a conditional request (If-None-Match, If-Modified-Since); a backend that ignores them just sends the full response."),
+		scalar("client_refresh", "duration", Duration(0), "0s",
+			"A visitor's request with Cache-Control: no-cache, max-age=0 or Pragma: no-cache (a browser's hard refresh) makes LOTUS ask the backend again, but only when the stored copy is at least this old; a younger copy is served. With 0s such requests are served from the cache like any other. The backend is asked with a conditional request when the copy has an ETag or Last-Modified.",
+			"Anyone can send the header, so each URL can reach the backend once per this time at most; keep it at a few seconds or more. It only applies to plain GET requests without conditions of their own."),
 		scalar("lock_timeout", "duration", Duration(0), "5s",
 			"When several requests miss on the same URL at once, one goes to the backend and the others wait up to this long for its answer. 0s lets every request go to the backend.",
 			"Without the wait, a popular page that expires can send a burst of identical requests to the backend."),
@@ -858,6 +886,16 @@ func buildDefault() *Registry {
 			"PEM certificate chain for the admin listener. With certificate_key it makes the listener HTTPS.", "None."),
 		scalar("certificate_key", "path", Path(), "none",
 			"PEM private key for the admin listener.", "The key must be readable only by the LOTUS service."),
+		scalar("client_auth", "mode", Enum("off", "required"), "off",
+			"required: a browser or script must show a client certificate signed by one of the client_ca authorities before it can even reach the sign-in page. The password is still asked for (two separate checks). Needs certificate and client_ca.",
+			"A client without a valid certificate is refused in the TLS handshake. Certificates are checked against client_ca only (no revocation lists: remove the authority or rotate it, then restart). Changing it needs a restart."),
+		&Directive{
+			Name: "client_ca", Card: Single, TenantForbidden: true,
+			Args:  []Arg{{Name: "paths", Type: List(String(), 1)}},
+			Since: since, Default: "none",
+			Description: "PEM files with the authorities whose client certificates may reach the admin (with client_auth required). Only these are trusted, not the system's authorities.",
+			Security:    "Use an authority made only for this: anyone it signs a client certificate for can reach the sign-in page.",
+		},
 		&Directive{
 			Name: "allow", Card: Single, Args: []Arg{{Name: "networks", Type: List(CIDR(), 1)}}, TenantForbidden: true,
 			Since: since, Default: "any",

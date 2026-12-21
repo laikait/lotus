@@ -129,3 +129,30 @@ func TestSmokeRun(t *testing.T) {
 		t.Error("-lotus is required")
 	}
 }
+
+func TestCompareMemory(t *testing.T) {
+	mem := func(cpus int, conns int, kib float64) Report {
+		r := report(cpus, 1000, 1)
+		r.Memory = []Memory{{Name: "idle-tls", Connections: conns, PerConnKiB: kib}}
+		return r
+	}
+	base := mem(8, 8000, 30)
+	if p := CompareMemory(base, mem(8, 8000, 40), 50); len(p) != 0 {
+		t.Errorf("within the limit: %v", p)
+	}
+	if p := CompareMemory(base, mem(8, 8000, 50), 50); len(p) != 1 || !strings.Contains(p[0], "67% more") {
+		t.Errorf("rise: %v", p)
+	}
+	if p := CompareMemory(base, mem(8, 8000, 10), 50); len(p) != 0 {
+		t.Errorf("less memory is never a problem: %v", p)
+	}
+	if p := CompareMemory(base, mem(8, 2000, 90), 50); len(p) != 0 {
+		t.Errorf("another connection count is not comparable: %v", p)
+	}
+	if p := CompareMemory(base, mem(4, 8000, 90), 50); len(p) != 0 {
+		t.Errorf("another machine is reported by Compare, not here: %v", p)
+	}
+	if p := CompareMemory(base, report(8, 1000, 1), 50); len(p) != 0 {
+		t.Errorf("a run without the figures: %v", p)
+	}
+}

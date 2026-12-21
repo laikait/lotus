@@ -88,6 +88,7 @@ type diskRec struct {
 	until   time.Time
 	noStale bool
 	size    int64 // the file's size
+	bodyLen int64 // the body's length: above the memory limit the body is only ever streamed from the file
 	used    time.Time
 	elem    *list.Element
 }
@@ -103,11 +104,20 @@ type tomb struct {
 type diskJob struct {
 	e   *Entry
 	gen uint64
+	// A large response: its body waits in a file of its own (bigPath, bigLen bytes) and e has no body.
+	bigPath string
+	bigLen  int64
 }
+
+// maxBigCopies is how many large responses may be received or wait to be written
+// at one time: each holds a temporary file as big as the response.
+const maxBigCopies = 4
 
 type diskTier struct {
 	dir      string
-	maxEntry func() int64
+	maxEntry func() int64 // the largest body that is read into memory
+	maxBody  func() int64 // the largest body a file may hold
+	bigSem   chan struct{}
 	clock    func() time.Time
 
 	mu       sync.Mutex
@@ -135,8 +145,9 @@ type diskTier struct {
 	hits, writes, dropped, errs, corrupt, evicted, reads atomic.Uint64
 }
 
-// tmpName is the name a writer gives its temporary files (os.CreateTemp with "w*.tmp").
-var tmpName = regexp.MustCompile(`^w[0-9]+\.tmp$`)
+// tmpName is the name a writer gives its temporary files (os.CreateTemp with "w*.tmp"; "s*.tmp" for
+// the copy of a large response that is being received).
+var tmpName = regexp.MustCompile(`^[ws][0-9]+\.tmp$`)
 
 // openDirs are the folders in use, by their resolved path, so that two zones can't
 // work in one folder under different names (a link, another spelling).
@@ -175,7 +186,7 @@ func ensureDir(path string) error {
 }
 
 // openDisk prepares the folder and starts the writer and the startup scan.
-func openDisk(dir string, max int64, maxEntry func() int64, clock func() time.Time) (*diskTier, error) {
+func openDisk(dir string, max int64, maxEntry, maxBody func() int64, clock func() time.Time) (*diskTier, error) {
 	dir = filepath.Clean(dir)
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("cache path %q is not absolute", dir)
@@ -219,7 +230,7 @@ func openDisk(dir string, max int64, maxEntry func() int64, clock func() time.Ti
 		}
 	}
 	d := &diskTier{
-		dir: dir, maxEntry: maxEntry, clock: clock, max: max, key: key,
+		dir: dir, maxEntry: maxEntry, maxBody: maxBody, bigSem: make(chan struct{}, maxBigCopies), clock: clock, max: max, key: key,
 		recs:    map[string]*diskRec{},
 		paths:   map[string]map[string][]*diskRec{},
 		zombies: map[string]int64{},
@@ -661,8 +672,14 @@ func (d *diskTier) writer() {
 			}
 			select {
 			case <-d.stop:
+				if j.bigPath != "" {
+					_ = os.Remove(j.bigPath)
+				}
 			default:
 				d.write(j)
+			}
+			if j.bigPath != "" {
+				d.releaseBig()
 			}
 			d.pending.Add(-int64(len(j.e.body)))
 		case <-tick.C:
@@ -690,6 +707,19 @@ func (m *diskMeta) validUTF8() bool {
 
 func (d *diskTier) write(j diskJob) {
 	e := j.e
+	bodyLen := int64(len(e.body))
+	var src *os.File
+	if j.bigPath != "" {
+		defer func() { _ = os.Remove(j.bigPath) }() // the copy that was received is only the source
+		bodyLen = j.bigLen
+		f, err := os.Open(j.bigPath)
+		if err != nil {
+			d.errs.Add(1)
+			return
+		}
+		defer f.Close()
+		src = f
+	}
 	if !e.until.After(d.now()) {
 		return // already dead
 	}
@@ -708,7 +738,7 @@ func (d *diskTier) write(j diskJob) {
 		return
 	}
 	name := meta.name()
-	size := int64(diskHeadLen) + int64(len(raw)) + int64(len(e.body)) + int64(diskSumLen)
+	size := int64(diskHeadLen) + int64(len(raw)) + bodyLen + int64(diskSumLen)
 	d.mu.Lock()
 	skip := d.gen != j.gen || d.dead || size > d.max
 	d.mu.Unlock()
@@ -728,7 +758,16 @@ func (d *diskTier) write(j diskJob) {
 		d.errs.Add(1)
 	}
 	h := sha256.New()
-	if err := writeFile(io.MultiWriter(tmp, h), raw, e.body); err != nil {
+	mw := io.MultiWriter(tmp, h)
+	err = writeHead(mw, raw, bodyLen)
+	switch {
+	case err != nil:
+	case src != nil:
+		_, err = io.CopyN(mw, src, bodyLen)
+	default:
+		_, err = mw.Write(e.body)
+	}
+	if err != nil {
 		fail()
 		return
 	}
@@ -773,23 +812,105 @@ func (d *diskTier) write(j diskJob) {
 	if d.insertLocked(&diskRec{
 		name: name, pk: e.pk, variant: e.variant, host: e.host, path: e.path, vary: e.vary,
 		varyVal: e.varyVal, stored: e.stored, made: e.made, fresh: e.fresh, until: e.until, noStale: e.noStale,
-		size: size, used: d.now(),
+		size: size, bodyLen: bodyLen, used: d.now(),
 	}) {
 		d.evictLocked()
 	}
 }
 
-func writeFile(w io.Writer, meta, body []byte) error {
+// writeHead writes the fixed part of a file and its description.
+func writeHead(w io.Writer, meta []byte, bodyLen int64) error {
 	var head [diskHeadLen]byte
 	copy(head[:], diskMagic)
 	binary.BigEndian.PutUint32(head[len(diskMagic):], uint32(len(meta)))
-	binary.BigEndian.PutUint64(head[len(diskMagic)+4:], uint64(len(body)))
-	for _, b := range [][]byte{head[:], meta, body} {
+	binary.BigEndian.PutUint64(head[len(diskMagic)+4:], uint64(bodyLen))
+	for _, b := range [][]byte{head[:], meta} {
 		if _, err := w.Write(b); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ---- large responses ----
+
+// acquireBig reserves one of the few places for a large response; false when
+// they are all taken.
+func (d *diskTier) acquireBig() bool {
+	select {
+	case d.bigSem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (d *diskTier) releaseBig() { <-d.bigSem }
+
+// newSpill makes the temporary file a large response is received into.
+func (d *diskTier) newSpill() (*os.File, error) {
+	d.mu.Lock()
+	dead := d.dead || d.closed
+	d.mu.Unlock()
+	if dead {
+		return nil, errors.New("disk tier closed")
+	}
+	return os.CreateTemp(filepath.Join(d.dir, "tmp"), "s*.tmp")
+}
+
+// enqueueBig asks for a large response, received into path, to be written. It
+// never waits; the caller's place (acquireBig) is released when the write is done
+// or given up.
+func (d *diskTier) enqueueBig(e *Entry, gen uint64, path string, n int64) {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		_ = os.Remove(path)
+		d.releaseBig()
+		return
+	}
+	select {
+	case d.queue <- diskJob{e: e, gen: gen, bigPath: path, bigLen: n}:
+		d.mu.Unlock()
+	default:
+		d.mu.Unlock()
+		_ = os.Remove(path)
+		d.releaseBig()
+		d.dropped.Add(1)
+	}
+}
+
+// openBody opens the file of a large response and returns its description and
+// the body as a reader (the caller closes the file). The file is checked for its
+// length and its name; its checksum is not read: that would mean reading the whole
+// body before the first byte is sent.
+func (d *diskTier) openBody(r *diskRec) (*os.File, *diskMeta, *io.SectionReader, error) {
+	f, err := os.Open(d.file(r.name))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, nil, errBadFile
+	}
+	meta, bl, err := readHead(f, fi.Size(), d.maxBody())
+	if err != nil || meta.name() != r.name {
+		f.Close()
+		return nil, nil, nil, errBadFile
+	}
+	off := fi.Size() - int64(diskSumLen) - bl
+	return f, &meta, io.NewSectionReader(f, off, bl), nil
+}
+
+// dropBad removes the file of a record that could not be read.
+func (d *diskTier) dropBad(r *diskRec, damaged bool) {
+	d.mu.Lock()
+	d.removeLocked(r, true)
+	d.mu.Unlock()
+	if damaged {
+		d.corrupt.Add(1)
+	}
 }
 
 // ---- removal ----
@@ -958,7 +1079,7 @@ func (d *diskTier) scanFile(name string) {
 		f.Close()
 		return
 	}
-	meta, _, err := readHead(f, fi.Size(), d.maxEntry())
+	meta, bodyLen, err := readHead(f, fi.Size(), d.maxBody())
 	f.Close()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -987,6 +1108,6 @@ func (d *diskTier) scanFile(name string) {
 	d.insertLocked(&diskRec{
 		name: name, pk: meta.Host + "\x00" + meta.Path, variant: meta.Variant, host: meta.Host, path: meta.Path,
 		vary: meta.Vary, varyVal: meta.VaryVal, stored: meta.Stored, made: meta.Made, fresh: meta.Fresh, until: meta.Until,
-		noStale: meta.NoStale, size: fi.Size(), used: fi.ModTime(),
+		noStale: meta.NoStale, size: fi.Size(), bodyLen: bodyLen, used: fi.ModTime(),
 	})
 }

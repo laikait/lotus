@@ -466,7 +466,7 @@ func (c *conv) writeSite(s *srv, name string) *site {
 		switch d.Name {
 		case "listen", "server_name", "root", "index", "error_page", "client_max_body_size", "limit_req", "gzip", "gzip_types",
 			"gzip_min_length", "gzip_comp_level", "gzip_static", "add_header", "access_log", "error_log", "ssl_certificate",
-			"ssl_certificate_key", "ssl_verify_client", "ssl_client_certificate", "ssl_crl", "ssl_verify_depth":
+			"ssl_certificate_key", "ssl_verify_client", "ssl_client_certificate", "ssl_crl", "ssl_verify_depth", "ssl_ocsp", "ssl_ocsp_responder", "ssl_ocsp_cache":
 			// handled above
 		case "location":
 			if serverReturned {
@@ -488,7 +488,13 @@ func (c *conv) writeSite(s *srv, name string) *site {
 			c.sslProtocols(d)
 		case "keepalive_timeout", "client_header_timeout":
 			c.flag(&o, d, Approximated, "this setting is server-wide in LOTUS (limits at the top of the server block), so it was not applied to this site")
-		case "allow", "deny", "auth_basic", "auth_basic_user_file":
+		case "auth_basic":
+			c.serverAuthBasic(&o, sc, d)
+		case "auth_basic_user_file":
+			if sc.one("auth_basic") == nil {
+				c.flag(&o, d, Unsupported, "auth_basic_user_file without an auth_basic in the same server block")
+			}
+		case "allow", "deny":
 			c.flag(&o, d, Unsupported, "access rules outside a location can't be translated; put them in a location")
 		default:
 			c.contextDirective(&o, sc, d, "server")
@@ -643,6 +649,23 @@ func (c *conv) clientAuth(o *out, sc *scope) {
 		c.note(crl, Approximated, "LOTUS refuses clients whose issuer has no current list (like Nginx) and does not support delta lists; reload after replacing the file")
 	} else if crl != nil {
 		c.flag(o, crl, Unsupported, "an ssl_crl that is a variable can't be translated")
+	}
+	if oc := sc.one("ssl_ocsp"); oc != nil && len(oc.Args) == 1 {
+		switch oc.Args[0] {
+		case "on":
+			o.line("client_ocsp hard")
+			c.flag(o, oc, Approximated, "Nginx checks the whole chain; LOTUS asks the responder in the client certificate about the client certificate only (intermediates are not checked). An answer that can't be had refuses the client, as in Nginx")
+		case "leaf":
+			o.line("client_ocsp hard")
+			c.note(oc, Translated, "LOTUS asks the responder in the client certificate, and refuses the client when no answer can be had, as Nginx does")
+		case "off":
+			c.ok(oc)
+		default:
+			c.flag(o, oc, Unsupported, "ssl_ocsp "+oc.Args[0]+" has no LOTUS equivalent (use on, leaf or off)")
+		}
+		if r := sc.one("ssl_ocsp_responder"); r != nil && oc.Args[0] != "off" {
+			c.flag(o, r, Unsupported, "LOTUS always uses the responder named in the client certificate; an overriding ssl_ocsp_responder can't be set")
+		}
 	}
 	if t := sc.one("ssl_trusted_certificate"); t != nil {
 		c.flag(o, t, Approximated, "Nginx also trusts these authorities for client certificates; LOTUS trusts only client_ca: add them there if clients use them")
@@ -855,4 +878,28 @@ func (c *conv) rateLimit(o *out, sc *scope, d *Node) {
 	} else {
 		c.ok(d)
 	}
+}
+
+// serverAuthBasic maps a server-level auth_basic to auth_basic_users / auth_basic_realm (the whole site).
+func (c *conv) serverAuthBasic(o *out, sc *scope, d *Node) {
+	if len(d.Args) != 1 {
+		c.flag(o, d, Unsupported, "auth_basic needs one argument")
+		return
+	}
+	if d.Args[0] == "off" {
+		c.ok(d)
+		return
+	}
+	f := sc.one("auth_basic_user_file")
+	if f == nil || len(f.Args) != 1 || strings.Contains(f.Args[0], "$") || !strings.HasPrefix(f.Args[0], "/") {
+		c.flag(o, d, Unsupported, "auth_basic needs an absolute auth_basic_user_file path to be translated: set auth_basic_users by hand (a path relative to Nginx's folder, or a variable, can't be turned into one)")
+		o.line(`auth_basic_users "/etc/lotus/CHANGE-ME-htpasswd"`)
+	} else {
+		o.line("auth_basic_users %s", quote(f.Args[0]))
+		c.ok(f)
+	}
+	if !strings.Contains(d.Args[0], "$") {
+		o.line("auth_basic_realm %s", quote(d.Args[0]))
+	}
+	c.flag(o, d, Approximated, "LOTUS reads the password file when the configuration loads and refuses to start without it; 10 wrong passwords in 5 minutes lock an address out for 5 minutes (Nginx has no lock-out); a location inside the site can not turn it off")
 }

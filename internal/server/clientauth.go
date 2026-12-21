@@ -58,6 +58,7 @@ type clientAuthPolicy struct {
 	depth    int                 // intermediates allowed; -1 for no limit
 	fps      map[string]struct{} // allowed SHA-256 fingerprints; nil for any
 	hint     bool                // the authority names are short enough to send as a hint
+	ocsp     *ocspChecker        // nil: the responder is not asked
 	crls     []*crlEntry         // revocation lists; none means revocation is not checked
 	subjects map[string]struct{} // allowed subject names (RFC 2253 form); nil for any
 	sans     []sanRule           // allowed subject alternative names; nil for any
@@ -234,6 +235,9 @@ func newClientAuthPolicy(ca *model.ClientAuth) (*clientAuthPolicy, error) {
 	if p.crls, err = loadCRLs(ca.CRLFiles); err != nil {
 		return nil, err
 	}
+	if ca.OCSP == "soft" || ca.OCSP == "hard" {
+		p.ocsp = newOCSPChecker(ca.OCSP)
+	}
 	if len(ca.Subjects) > 0 {
 		p.subjects = make(map[string]struct{}, len(ca.Subjects))
 		for _, s := range ca.Subjects {
@@ -333,6 +337,18 @@ func (p *clientAuthPolicy) verify(cs *tls.ConnectionState, now time.Time) (*clie
 			}
 			if !crlEnd.IsZero() && crlEnd.Before(end) {
 				end = crlEnd
+			}
+		}
+		if p.ocsp != nil && len(chain) > 1 {
+			ocspEnd, err := p.ocsp.check(chain[0], chain[1], now)
+			if err != nil {
+				if refusal == nil || err.reason == "revoked" {
+					refusal = err
+				}
+				continue
+			}
+			if !ocspEnd.IsZero() && ocspEnd.Before(end) {
+				end = ocspEnd
 			}
 		}
 		if end.After(best) {
@@ -479,10 +495,6 @@ func (h *listenerHandler) admitClientAuth(w http.ResponseWriter, r *http.Request
 	}
 	if r.TLS == nil {
 		return refuse("no_tls")
-	}
-	if r.ProtoMajor == 3 {
-		// A QUIC connection that outlived a reload: HTTP/3 does not check client certificates.
-		return refuse("http3")
 	}
 	if handshakeSite != site {
 		return refuse("site_mismatch")
